@@ -192,7 +192,7 @@ def post_apps_script(payload, max_reintentos=2, timeout_seg=25, usar_nocache=Fal
 
     raise ultimo_error
 
-# --- FUNCIONES DE LECTURA ROBUSTAS ---
+# --- FUNCIONES DE LECTURA ROBUSTAS CON CACHÉ ---
 def procesar_filas_hoja(raw_rows, cols_esperadas):
     if not raw_rows or len(raw_rows) <= 4:
         return pd.DataFrame(columns=cols_esperadas)
@@ -205,7 +205,8 @@ def procesar_filas_hoja(raw_rows, cols_esperadas):
         return pd.DataFrame(columns=cols_esperadas)
     return pd.DataFrame(datos_validos, columns=cols_esperadas)
 
-def leer_hoja_segura(action_name, cols_esperadas):
+@st.cache_data(ttl=120, show_spinner=False)
+def leer_hoja_cacheada(action_name, cols_esperadas):
     try:
         response = post_apps_script({"action": action_name}, max_reintentos=1, timeout_seg=20, usar_nocache=True)
         if response.status_code == 200:
@@ -214,31 +215,36 @@ def leer_hoja_segura(action_name, cols_esperadas):
         pass
     return pd.DataFrame(columns=cols_esperadas)
 
-def cargar_registros_lanzaderas():
-    return leer_hoja_segura("leer", COLS_NECESARIAS_LANZADERAS)
+def leer_hoja_segura(action_name, cols_esperadas, forzar_refresco=False):
+    if forzar_refresco:
+        leer_hoja_cacheada.clear()
+    return leer_hoja_cacheada(action_name, tuple(cols_esperadas))
 
-def cargar_registros_clientes():
-    return leer_hoja_segura("leer_clientes", COLS_NECESARIAS_CLIENTES)
+def cargar_registros_lanzaderas(forzar_refresco=False):
+    return leer_hoja_segura("leer", COLS_NECESARIAS_LANZADERAS, forzar_refresco=forzar_refresco)
 
-def cargar_registros_produccion():
-    return leer_hoja_segura("leer_produccion", COLS_NECESARIAS_PRODUCCION)
+def cargar_registros_clientes(forzar_refresco=False):
+    return leer_hoja_segura("leer_clientes", COLS_NECESARIAS_CLIENTES, forzar_refresco=forzar_refresco)
 
-def cargar_registros_reub():
-    return leer_hoja_segura("leer_reub", COLS_NECESARIAS_REUB)
+def cargar_registros_produccion(forzar_refresco=False):
+    return leer_hoja_segura("leer_produccion", COLS_NECESARIAS_PRODUCCION, forzar_refresco=forzar_refresco)
 
-def cargar_registros_prep_cargas():
-    return leer_hoja_segura("leer_prep_cargas", COLS_NECESARIAS_PREP_CARGAS)
+def cargar_registros_reub(forzar_refresco=False):
+    return leer_hoja_segura("leer_reub", COLS_NECESARIAS_REUB, forzar_refresco=forzar_refresco)
 
-def cargar_registros_archivos_turno():
-    return leer_hoja_segura("leer_archivos_turno", COLS_NECESARIAS_ARCHIVOS_TURNO)
+def cargar_registros_prep_cargas(forzar_refresco=False):
+    return leer_hoja_segura("leer_prep_cargas", COLS_NECESARIAS_PREP_CARGAS, forzar_refresco=forzar_refresco)
 
-# Cargar estados en memoria
-if "df_registros" not in st.session_state: st.session_state.df_registros = cargar_registros_lanzaderas()
-if "df_clientes" not in st.session_state: st.session_state.df_clientes = cargar_registros_clientes()
-if "df_produccion" not in st.session_state: st.session_state.df_produccion = cargar_registros_produccion()
-if "df_reub" not in st.session_state: st.session_state.df_reub = cargar_registros_reub()
-if "df_prep_cargas" not in st.session_state: st.session_state.df_prep_cargas = cargar_registros_prep_cargas()
-if "df_archivos_turno" not in st.session_state: st.session_state.df_archivos_turno = cargar_registros_archivos_turno()
+def cargar_registros_archivos_turno(forzar_refresco=False):
+    return leer_hoja_segura("leer_archivos_turno", COLS_NECESARIAS_ARCHIVOS_TURNO, forzar_refresco=forzar_refresco)
+
+# Inicializar estados en memoria sin bloquear el arranque con las 6 hojas de golpe
+if "df_registros" not in st.session_state: st.session_state.df_registros = None
+if "df_clientes" not in st.session_state: st.session_state.df_clientes = None
+if "df_produccion" not in st.session_state: st.session_state.df_produccion = None
+if "df_reub" not in st.session_state: st.session_state.df_reub = None
+if "df_prep_cargas" not in st.session_state: st.session_state.df_prep_cargas = None
+if "df_archivos_turno" not in st.session_state: st.session_state.df_archivos_turno = None
 
 # Contadores de reseteo por sección para limpiar widgets por completo tras guardar
 for _sec_key in [
@@ -307,6 +313,10 @@ modo_app = st.sidebar.radio(
 # SECCIÓN 1: CONTROL DE LANZADERAS
 # ==============================================================================
 if modo_app == "Control Lanzaderas":
+    if st.session_state.df_registros is None:
+        with st.spinner("Cargando registros de Lanzaderas..."):
+            st.session_state.df_registros = cargar_registros_lanzaderas()
+
     r_lanz = st.session_state.reset_counter_lanz
 
     if icono_lanzadera_base64:
@@ -551,7 +561,7 @@ if modo_app == "Control Lanzaderas":
                     st.session_state.modo_carr_lanz = "Seleccionar existente"
                     st.session_state.reset_counter_lanz += 1
 
-                    st.session_state.df_registros = cargar_registros_lanzaderas()
+                    st.session_state.df_registros = cargar_registros_lanzaderas(forzar_refresco=True)
                     st.session_state.scroll_top = True
                     st.session_state.guardando_registro = False
                     st.query_params["recarga"] = str(time.time())
@@ -573,6 +583,10 @@ if modo_app == "Control Lanzaderas":
 # SECCIÓN 2: CARGAS DE CLIENTE
 # ==============================================================================
 elif modo_app == "Cargas de Cliente":
+    if st.session_state.df_clientes is None:
+        with st.spinner("Cargando registros de Cargas de Cliente..."):
+            st.session_state.df_clientes = cargar_registros_clientes()
+
     r_cli = st.session_state.reset_counter_cli
 
     if icono_clientes_base64:
@@ -699,7 +713,7 @@ elif modo_app == "Cargas de Cliente":
                     st.session_state.modo_carr_cli = "Seleccionar existente"
                     st.session_state.reset_counter_cli += 1
 
-                    st.session_state.df_clientes = cargar_registros_clientes()
+                    st.session_state.df_clientes = cargar_registros_clientes(forzar_refresco=True)
                     st.session_state.scroll_top = True
                     st.session_state.guardando_registro = False
                     st.query_params["recarga"] = str(time.time())
@@ -721,6 +735,10 @@ elif modo_app == "Cargas de Cliente":
 # SECCIÓN 3: PRODUCCIÓN
 # ==============================================================================
 elif modo_app == "Producción":
+    if st.session_state.df_produccion is None:
+        with st.spinner("Cargando registros de Producción..."):
+            st.session_state.df_produccion = cargar_registros_produccion()
+
     r_prod = st.session_state.reset_counter_prod
 
     if icono_pallet_base64:
@@ -819,7 +837,7 @@ elif modo_app == "Producción":
                     st.session_state.modo_carr_prod = "Seleccionar existente"
                     st.session_state.reset_counter_prod += 1
 
-                    st.session_state.df_produccion = cargar_registros_produccion()
+                    st.session_state.df_produccion = cargar_registros_produccion(forzar_refresco=True)
                     st.session_state.scroll_top = True
                     st.session_state.guardando_registro = False
                     st.query_params["recarga"] = str(time.time())
@@ -844,6 +862,10 @@ elif modo_app == "Producción":
 # SECCIÓN 4: REUBICACIONES, COMPACTACIONES Y NCT'S
 # ==============================================================================
 elif modo_app == "Reubicaciones, Compactaciones y NCT's":
+    if st.session_state.df_reub is None:
+        with st.spinner("Cargando registros de Reubicaciones, Compactaciones y NCT's..."):
+            st.session_state.df_reub = cargar_registros_reub()
+
     r_reub = st.session_state.reset_counter_reub
 
     if icono_carretilla_base64:
@@ -1032,7 +1054,7 @@ elif modo_app == "Reubicaciones, Compactaciones y NCT's":
                         st.session_state.num_ncts = 1
                         st.session_state.reset_counter_reub += 1
 
-                        st.session_state.df_reub = cargar_registros_reub()
+                        st.session_state.df_reub = cargar_registros_reub(forzar_refresco=True)
                         st.session_state.scroll_top = True
                         st.session_state.guardando_registro = False
                         st.query_params["recarga"] = str(time.time())
@@ -1057,6 +1079,10 @@ elif modo_app == "Reubicaciones, Compactaciones y NCT's":
 # SECCIÓN 5: PREPARACIÓN CARGAS
 # ==============================================================================
 elif modo_app == "Preparación Cargas":
+    if st.session_state.df_prep_cargas is None:
+        with st.spinner("Cargando registros de Preparación Cargas..."):
+            st.session_state.df_prep_cargas = cargar_registros_prep_cargas()
+
     r_prep = st.session_state.reset_counter_prep
 
     if icono_cargas_base64:
@@ -1217,7 +1243,7 @@ elif modo_app == "Preparación Cargas":
 
                         st.session_state.reset_counter_prep += 1
 
-                        st.session_state.df_prep_cargas = cargar_registros_prep_cargas()
+                        st.session_state.df_prep_cargas = cargar_registros_prep_cargas(forzar_refresco=True)
                         st.session_state.scroll_top = True
                         st.session_state.guardando_registro = False
                         st.query_params["recarga"] = str(time.time())
@@ -1242,6 +1268,10 @@ elif modo_app == "Preparación Cargas":
 # SECCIÓN 6: ARCHIVOS DEL TURNO
 # ==============================================================================
 elif modo_app == "Archivos del Turno":
+    if st.session_state.df_archivos_turno is None:
+        with st.spinner("Cargando registros de Archivos del Turno..."):
+            st.session_state.df_archivos_turno = cargar_registros_archivos_turno()
+
     if icono_turnos_base64:
         st.markdown(f"<h3 style='display: flex; align-items: center;'><img src='data:image/png;base64,{icono_turnos_base64}' class='seccion-icono'> Archivos del Turno</h3>", unsafe_allow_html=True)
     else:
@@ -1329,7 +1359,7 @@ elif modo_app == "Archivos del Turno":
 
                             st.session_state.reset_counter_archivos += 1
 
-                            st.session_state.df_archivos_turno = cargar_registros_archivos_turno()
+                            st.session_state.df_archivos_turno = cargar_registros_archivos_turno(forzar_refresco=True)
                             st.session_state.scroll_top = True
                             st.session_state.guardando_registro = False
                             st.query_params["recarga"] = str(time.time())
