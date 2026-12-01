@@ -264,6 +264,14 @@ def calcular_turno(hora, minuto):
     elif 840 <= total_minutos <= 1315: return "Tarde"
     else: return "Noche"
 
+def heredar_hora(valor_origen, claves_destino, clave_memoria):
+    """Propaga valor_origen a claves_destino cuando cambia respecto al último valor recordado."""
+    anterior = st.session_state.get(clave_memoria)
+    if anterior != valor_origen:
+        st.session_state[clave_memoria] = valor_origen
+        for dest in claves_destino:
+            st.session_state[dest] = valor_origen
+
 lista_horas = list(range(0, 24))
 lista_minutos = list(range(0, 60, 5))
 lista_horas_prod = list(range(0, 9))
@@ -382,14 +390,27 @@ if modo_app == "Control Lanzaderas":
             opcion_pallets_d = st.selectbox("Pallets Descargados", ["33", "26", "Otra cantidad"], key=f"opt_p_desc_{r_lanz}")
             pallets_descarga = st.number_input("Especifica cantidad", min_value=1, max_value=200, value=33, key=f"p_desc_otro_{r_lanz}") if opcion_pallets_d == "Otra cantidad" else int(opcion_pallets_d)
 
+        clave_dl_h = f"dl_h_{r_lanz}"
+        clave_di_h = f"di_h_{r_lanz}"
+        clave_df_h = f"df_h_{r_lanz}"
+        if clave_dl_h not in st.session_state: st.session_state[clave_dl_h] = 8
+        if clave_di_h not in st.session_state: st.session_state[clave_di_h] = 8
+        if clave_df_h not in st.session_state: st.session_state[clave_df_h] = 9
+
+        heredar_hora(
+            st.session_state[clave_dl_h],
+            [clave_di_h, clave_df_h],
+            f"prev_dl_h_{r_lanz}"
+        )
+
         c_lh, c_lm = st.columns(2)
-        with c_lh: d_llegada_h = st.selectbox("Hora Llegada", lista_horas, index=8, key=f"dl_h_{r_lanz}")
+        with c_lh: d_llegada_h = st.selectbox("Hora Llegada", lista_horas, key=clave_dl_h)
         with c_lm: d_llegada_m = st.selectbox("Minutos Llegada", lista_minutos, index=0, key=f"dl_m_{r_lanz}")
         c_ih, c_im = st.columns(2)
-        with c_ih: d_inicio_h = st.selectbox("Hora Inicio", lista_horas, index=8, key=f"di_h_{r_lanz}")
+        with c_ih: d_inicio_h = st.selectbox("Hora Inicio", lista_horas, key=clave_di_h)
         with c_im: d_inicio_m = st.selectbox("Minutos Inicio", lista_minutos, index=0, key=f"di_m_{r_lanz}")
         c_fh, c_fm = st.columns(2)
-        with c_fh: d_fin_h = st.selectbox("Hora Fin", lista_horas, index=9, key=f"df_h_{r_lanz}")
+        with c_fh: d_fin_h = st.selectbox("Hora Fin", lista_horas, key=clave_df_h)
         with c_fm: d_fin_m = st.selectbox("Minutos Fin", lista_minutos, index=0, key=f"df_m_{r_lanz}")
 
         t_lleg_d = (d_llegada_h * 60) + d_llegada_m
@@ -428,18 +449,40 @@ if modo_app == "Control Lanzaderas":
             opcion_pallets_c = st.selectbox("Pallets Cargados", ["33", "26", "Otra cantidad"], key=f"opt_p_carg_{r_lanz}")
             pallets_carga = st.number_input("Especifica pallets", min_value=1, max_value=200, value=33, key=f"p_carg_otro_{r_lanz}") if opcion_pallets_c == "Otra cantidad" else int(opcion_pallets_c)
 
+        clave_cl_h = f"cl_h_{r_lanz}"
+        clave_ci_h = f"ci_h_{r_lanz}"
+        clave_cf_h = f"cf_h_{r_lanz}"
+
         if activar_descarga:
             c_llegada_h, c_llegada_m = d_fin_h, d_fin_m
+            if clave_ci_h not in st.session_state: st.session_state[clave_ci_h] = c_llegada_h
+            if clave_cf_h not in st.session_state: st.session_state[clave_cf_h] = st.session_state[clave_ci_h]
         else:
+            if clave_cl_h not in st.session_state: st.session_state[clave_cl_h] = 9
+            if clave_ci_h not in st.session_state: st.session_state[clave_ci_h] = st.session_state[clave_cl_h]
+            if clave_cf_h not in st.session_state: st.session_state[clave_cf_h] = st.session_state[clave_ci_h]
+
+            heredar_hora(
+                st.session_state[clave_cl_h],
+                [clave_ci_h, clave_cf_h],
+                f"prev_cl_h_{r_lanz}"
+            )
+
             cl_lh, cl_lm = st.columns(2)
-            with cl_lh: c_llegada_h = st.selectbox("Hora Llegada (Carga)", lista_horas, index=9, key=f"cl_h_{r_lanz}")
+            with cl_lh: c_llegada_h = st.selectbox("Hora Llegada (Carga)", lista_horas, key=clave_cl_h)
             with cl_lm: c_llegada_m = st.selectbox("Minutos Llegada (Carga)", lista_minutos, index=0, key=f"cl_m_{r_lanz}")
 
+        heredar_hora(
+            st.session_state[clave_ci_h],
+            [clave_cf_h],
+            f"prev_ci_h_{r_lanz}"
+        )
+
         ci_h, ci_im = st.columns(2)
-        with ci_h: c_inicio_h = st.selectbox("Hora Inicio (Carga)", lista_horas, index=c_llegada_h, key=f"ci_h_{r_lanz}")
+        with ci_h: c_inicio_h = st.selectbox("Hora Inicio (Carga)", lista_horas, key=clave_ci_h)
         with ci_im: c_inicio_m = st.selectbox("Minutos Inicio (Carga)", lista_minutos, index=0, key=f"ci_im_{r_lanz}")
         cf_h, cf_fm = st.columns(2)
-        with cf_h: c_fin_h = st.selectbox("Hora Fin (Carga)", lista_horas, index=9, key=f"cf_h_{r_lanz}")
+        with cf_h: c_fin_h = st.selectbox("Hora Fin (Carga)", lista_horas, key=clave_cf_h)
         with cf_fm: c_fin_m = st.selectbox("Minutos Fin (Carga)", lista_minutos, index=0, key=f"cf_fm_{r_lanz}")
 
         t_lleg_c = (c_llegada_h * 60) + c_llegada_m
@@ -570,16 +613,29 @@ elif modo_app == "Cargas de Cliente":
             num_pallets_cli = int(opcion_pallets_cli)
 
     st.markdown("#### Horarios y Control")
+    clave_ph_h = f"ph_h_{r_cli}"
+    clave_ci_cli_h = f"ci_cli_h_{r_cli}"
+    clave_cf_cli_h = f"cf_cli_h_{r_cli}"
+    if clave_ph_h not in st.session_state: st.session_state[clave_ph_h] = 8
+    if clave_ci_cli_h not in st.session_state: st.session_state[clave_ci_cli_h] = 8
+    if clave_cf_cli_h not in st.session_state: st.session_state[clave_cf_cli_h] = 9
+
+    heredar_hora(
+        st.session_state[clave_ph_h],
+        [clave_ci_cli_h, clave_cf_cli_h],
+        f"prev_ph_h_{r_cli}"
+    )
+
     c_ph1, c_ph2 = st.columns(2)
-    with c_ph1: ph_h = st.selectbox("Hora Picada", lista_horas, index=8, key=f"ph_h_{r_cli}")
+    with c_ph1: ph_h = st.selectbox("Hora Picada", lista_horas, key=clave_ph_h)
     with c_ph2: ph_m = st.selectbox("Minutos Picada", lista_minutos, index=0, key=f"ph_m_{r_cli}")
 
     c_ci1, c_ci2 = st.columns(2)
-    with c_ci1: ci_h = st.selectbox("Hora Comienzo", lista_horas, index=8, key=f"ci_cli_h_{r_cli}")
+    with c_ci1: ci_h = st.selectbox("Hora Comienzo", lista_horas, key=clave_ci_cli_h)
     with c_ci2: ci_m = st.selectbox("Minutos Comienzo", lista_minutos, index=0, key=f"ci_cli_m_{r_cli}")
 
     c_cf1, c_cf2 = st.columns(2)
-    with c_cf1: cf_h = st.selectbox("Hora Fin", lista_horas, index=9, key=f"cf_cli_h_{r_cli}")
+    with c_cf1: cf_h = st.selectbox("Hora Fin", lista_horas, key=clave_cf_cli_h)
     with c_cf2: cf_m = st.selectbox("Minutos Fin", lista_minutos, index=0, key=f"cf_cli_m_{r_cli}")
 
     opcion_etiquetas = st.selectbox("¿Lleva etiquetas?", ["", "Sí", "No"], key=f"opt_etiquetas_{r_cli}")
