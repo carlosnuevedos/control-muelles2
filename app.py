@@ -494,9 +494,27 @@ if modo_app == "Control Lanzaderas":
 
     if submitted_lanz:
         str_carrs_lanz = ", ".join(carretilleros_lanz_sel).strip()
-        if not matricula: st.error("Introduce o selecciona una matrícula.")
-        elif not str_carrs_lanz: st.error("Selecciona al menos un carretillero.")
-        elif not activar_descarga and not activar_carga: st.warning("Marca al menos Descarga o Carga.")
+        errores_lanz = []
+        if not str_carrs_lanz:
+            errores_lanz.append("No se ha seleccionado ningún carretillero.")
+        if not matricula or not matricula.strip():
+            errores_lanz.append("No se ha rellenado ni seleccionado la matrícula del vehículo.")
+        if not activar_descarga and not activar_carga:
+            errores_lanz.append("No se ha marcado Descarga ni Carga.")
+        if activar_descarga:
+            if not albaran_descarga.strip():
+                errores_lanz.append("No se ha rellenado el Nº de Albarán de Descarga.")
+            if int(pallets_descarga) <= 0:
+                errores_lanz.append("El número de pallets descargados debe ser mayor que 0.")
+        if activar_carga:
+            if not albaran_carga.strip():
+                errores_lanz.append("No se ha rellenado el Nº de Albarán / número de lanzadera de Carga.")
+            if int(pallets_carga) <= 0:
+                errores_lanz.append("El número de pallets cargados debe ser mayor que 0.")
+
+        if errores_lanz:
+            for err in errores_lanz:
+                st.error(f"❌ {err}")
         else:
             st.session_state.guardando_registro = True
             try:
@@ -504,7 +522,7 @@ if modo_app == "Control Lanzaderas":
                 if activar_descarga:
                     nuevos_datos.append([
                         fecha_registro.strftime("%Y-%m-%d"), matricula.upper(),
-                        albaran_descarga if albaran_descarga else "S/A", "Descarga",
+                        albaran_descarga.strip(), "Descarga",
                         f"{d_llegada_h:02d}:{d_llegada_m:02d}", f"{d_inicio_h:02d}:{d_inicio_m:02d}", f"{d_fin_h:02d}:{d_fin_m:02d}",
                         int(t_ini_d - t_lleg_d), int(t_fin_d - t_ini_d), "" if activar_carga else int(t_fin_d - t_lleg_d),
                         int(pallets_descarga), str_carrs_lanz, calcular_turno(d_inicio_h, d_inicio_m), incidencias.strip()
@@ -512,7 +530,7 @@ if modo_app == "Control Lanzaderas":
                 if activar_carga:
                     nuevos_datos.append([
                         fecha_registro.strftime("%Y-%m-%d"), matricula.upper(),
-                        albaran_carga if albaran_carga else "S/A", "Carga",
+                        albaran_carga.strip(), "Carga",
                         f"{d_fin_h:02d}:{d_fin_m:02d} (Post-Descarga)" if activar_descarga else f"{c_llegada_h:02d}:{c_llegada_m:02d}",
                         f"{c_inicio_h:02d}:{c_inicio_m:02d}", f"{c_fin_h:02d}:{c_fin_m:02d}",
                         0 if activar_descarga else int(t_ini_c - t_lleg_c), int(t_fin_c - c_inicio_h * 60 - c_inicio_m),
@@ -644,8 +662,19 @@ elif modo_app == "Cargas de Cliente":
 
     if submitted_cli:
         str_carrs_cli = ", ".join(carretilleros_cli_sel).strip()
-        if not transporte: st.error("Introduce el número de transporte.")
-        elif not str_carrs_cli: st.error("Selecciona al menos un carretillero.")
+        errores_cli = []
+        if not transporte.strip():
+            errores_cli.append("No se ha rellenado el Número de Transporte.")
+        if not str_carrs_cli:
+            errores_cli.append("No se ha seleccionado ningún carretillero.")
+        if int(num_pallets_cli) <= 0:
+            errores_cli.append("El número de pallets debe ser mayor que 0.")
+        if not opcion_etiquetas:
+            errores_cli.append("No se ha indicado si lleva etiquetas.")
+
+        if errores_cli:
+            for err in errores_cli:
+                st.error(f"❌ {err}")
         else:
             st.session_state.guardando_registro = True
             try:
@@ -744,38 +773,58 @@ elif modo_app == "Producción":
     submitted_prod = st.button("Guardar Registro de Producción", disabled=st.session_state.guardando_registro, key=f"btn_sub_prod_{r_prod}")
 
     if submitted_prod:
-        st.session_state.guardando_registro = True
-        try:
-            fila_produccion = [[
-                fecha_prod.strftime("%Y-%m-%d"),
-                carretillero_prod,
-                int(pallets_maquilado),
-                int(pallets_chequeo),
-                int(minutos_maquilado_totales),
-                int(minutos_chequeo_totales),
-                turno_prod
-            ]]
+        hay_datos_prod = (
+            int(pallets_maquilado) > 0
+            or int(pallets_chequeo) > 0
+            or minutos_maquilado_totales > 0
+            or minutos_chequeo_totales > 0
+        )
+        errores_prod = []
+        if not carretillero_prod or not str(carretillero_prod).strip():
+            errores_prod.append("No se ha seleccionado ningún carretillero.")
+        if not hay_datos_prod:
+            errores_prod.append("No se han introducido pallets ni tiempos (todos los valores están en 0).")
+        if int(pallets_maquilado) > 0 and minutos_maquilado_totales == 0:
+            errores_prod.append("Se han indicado Pallets Maquilado, pero el Tiempo Maquilado está en 0.")
+        if int(pallets_chequeo) > 0 and minutos_chequeo_totales == 0:
+            errores_prod.append("Se han indicado Pallets Chequeo, pero el Tiempo Chequeo está en 0.")
 
-            response = post_apps_script({"action": "update_produccion", "rows": fila_produccion})
-            if response.status_code == 200:
-                st.success("✅ ¡Registro de Producción guardado correctamente!")
-                st.balloons()
+        if errores_prod:
+            for err in errores_prod:
+                st.error(f"❌ {err}")
+        else:
+            st.session_state.guardando_registro = True
+            try:
+                fila_produccion = [[
+                    fecha_prod.strftime("%Y-%m-%d"),
+                    str(carretillero_prod).strip(),
+                    int(pallets_maquilado),
+                    int(pallets_chequeo),
+                    int(minutos_maquilado_totales),
+                    int(minutos_chequeo_totales),
+                    turno_prod
+                ]]
 
-                st.session_state.modo_carr_prod = "Seleccionar existente"
-                st.session_state.reset_counter_prod += 1
+                response = post_apps_script({"action": "update_produccion", "rows": fila_produccion})
+                if response.status_code == 200:
+                    st.success("✅ ¡Registro de Producción guardado correctamente!")
+                    st.balloons()
 
-                st.session_state.df_produccion = cargar_registros_produccion()
-                st.session_state.scroll_top = True
+                    st.session_state.modo_carr_prod = "Seleccionar existente"
+                    st.session_state.reset_counter_prod += 1
+
+                    st.session_state.df_produccion = cargar_registros_produccion()
+                    st.session_state.scroll_top = True
+                    st.session_state.guardando_registro = False
+                    st.query_params["recarga"] = str(time.time())
+                    time.sleep(0.5)
+                    st.rerun()
+                else:
+                    st.session_state.guardando_registro = False
+                    st.error(f"❌ Error al conectar con Google Sheets: {response.text}")
+            except Exception as e:
                 st.session_state.guardando_registro = False
-                st.query_params["recarga"] = str(time.time())
-                time.sleep(0.5)
-                st.rerun()
-            else:
-                st.session_state.guardando_registro = False
-                st.error(f"❌ Error al conectar con Google Sheets: {response.text}")
-        except Exception as e:
-            st.session_state.guardando_registro = False
-            st.error(f"❌ Error al procesar: {e}")
+                st.error(f"❌ Error al procesar: {e}")
 
     st.divider()
     st.subheader("📊 Últimos 5 Registros (Producción)")
@@ -861,6 +910,7 @@ elif modo_app == "Reubicaciones, Compactaciones y NCT's":
 
             minutos_nct_totales = (nct_h * 60) + nct_m
             datos_ncts.append({
+                "indice": i + 1,
                 "pedido": pedido_nct.strip(),
                 "carretillero": carr_nct,
                 "cajas": int(cajas_nct),
@@ -899,58 +949,96 @@ elif modo_app == "Reubicaciones, Compactaciones y NCT's":
         if not activar_reub and not activar_comp and not activar_nct:
             st.warning("⚠️ Marca al menos uno de los tres apartados antes de guardar.")
         else:
-            st.session_state.guardando_registro = True
-            try:
-                str_carrs_reub = ", ".join(carrs_reub) if activar_reub else ""
-                str_carrs_comp = ", ".join(carrs_comp) if activar_comp else ""
-                fecha_str = fecha_reub.strftime("%Y-%m-%d")
-                filas_a_enviar = []
+            # Determinar qué apartados marcados tienen datos reales (no vacíos ni a 0)
+            reub_tiene_datos = activar_reub and (bool(carrs_reub) or int(num_pallets_reub) > 0)
+            comp_tiene_datos = activar_comp and (bool(carrs_comp) or int(num_compactaciones) > 0 or minutos_compact_totales > 0)
 
-                primera_nct = datos_ncts[0] if (activar_nct and datos_ncts) else {"pedido": "", "carretillero": "", "cajas": 0, "tiempo": 0}
-                tiene_nct_0 = bool(primera_nct["pedido"] or primera_nct["carretillero"] or primera_nct["cajas"] > 0 or primera_nct["tiempo"] > 0)
+            ncts_validas = []
+            errores_reub = []
 
-                filas_a_enviar.append([
-                    fecha_str,
-                    turno_reub,
-                    str_carrs_reub,
-                    int(num_pallets_reub) if (activar_reub and num_pallets_reub > 0) else "",
-                    str_carrs_comp,
-                    int(num_compactaciones) if (activar_comp and num_compactaciones > 0) else "",
-                    int(minutos_compact_totales) if (activar_comp and minutos_compact_totales > 0) else "",
-                    primera_nct["carretillero"] if tiene_nct_0 else "",
-                    primera_nct["pedido"] if tiene_nct_0 else "",
-                    primera_nct["cajas"] if tiene_nct_0 else "",
-                    primera_nct["tiempo"] if tiene_nct_0 else ""
-                ])
+            if activar_reub and reub_tiene_datos:
+                if not carrs_reub:
+                    errores_reub.append("En Reubicaciones no se ha seleccionado ningún carretillero.")
+                if int(num_pallets_reub) <= 0:
+                    errores_reub.append("En Reubicaciones no se ha indicado el Nº de Pallets (está en 0).")
 
-                if activar_nct:
-                    for extra_nct in datos_ncts[1:]:
-                        if extra_nct["pedido"] or extra_nct["carretillero"] or extra_nct["cajas"] > 0 or extra_nct["tiempo"] > 0:
-                            filas_a_enviar.append([
-                                fecha_str, turno_reub, "", "", "", "", "",
-                                extra_nct["carretillero"], extra_nct["pedido"], extra_nct["cajas"], extra_nct["tiempo"]
-                            ])
+            if activar_comp and comp_tiene_datos:
+                if not carrs_comp:
+                    errores_reub.append("En Compactaciones no se ha seleccionado ningún carretillero.")
+                if int(num_compactaciones) <= 0:
+                    errores_reub.append("En Compactaciones no se ha indicado el Nº de Compactaciones (está en 0).")
+                if minutos_compact_totales <= 0:
+                    errores_reub.append("En Compactaciones no se ha indicado el tiempo en operación (está en 0).")
 
-                response = post_apps_script({"action": "update_reub", "rows": filas_a_enviar})
-                if response.status_code == 200:
-                    st.success("✅ ¡Registro guardado correctamente en Google Sheets!")
-                    st.balloons()
+            if activar_nct:
+                for nct in datos_ncts:
+                    nct_tocada = bool(nct["pedido"] or nct["carretillero"] or nct["cajas"] > 0 or nct["tiempo"] > 0)
+                    if nct_tocada:
+                        prefijo_nct = f"NCT #{nct['indice']}: " if len(datos_ncts) > 1 else "NCT: "
+                        if not nct["pedido"]:
+                            errores_reub.append(f"{prefijo_nct}no se ha rellenado el Nº de Pedido.")
+                        if not nct["carretillero"]:
+                            errores_reub.append(f"{prefijo_nct}no se ha seleccionado carretillero.")
+                        if nct["cajas"] <= 0:
+                            errores_reub.append(f"{prefijo_nct}no se ha indicado el Nº de Cajas (está en 0).")
+                        if not errores_reub and nct["pedido"] and nct["carretillero"] and nct["cajas"] > 0:
+                            ncts_validas.append(nct)
 
-                    st.session_state.num_ncts = 1
-                    st.session_state.reset_counter_reub += 1
+            if not reub_tiene_datos and not comp_tiene_datos and not ncts_validas:
+                st.warning("⚠️ Has marcado uno o más apartados pero no se han rellenado datos ni cantidades mayores que 0; no se enviará nada a Google Sheets.")
+            elif errores_reub:
+                for err in errores_reub:
+                    st.error(f"❌ {err}")
+            else:
+                st.session_state.guardando_registro = True
+                try:
+                    str_carrs_reub = ", ".join(carrs_reub) if reub_tiene_datos else ""
+                    str_carrs_comp = ", ".join(carrs_comp) if comp_tiene_datos else ""
+                    fecha_str = fecha_reub.strftime("%Y-%m-%d")
+                    filas_a_enviar = []
 
-                    st.session_state.df_reub = cargar_registros_reub()
-                    st.session_state.scroll_top = True
+                    primera_nct = ncts_validas[0] if ncts_validas else None
+
+                    filas_a_enviar.append([
+                        fecha_str,
+                        turno_reub,
+                        str_carrs_reub,
+                        int(num_pallets_reub) if reub_tiene_datos else "",
+                        str_carrs_comp,
+                        int(num_compactaciones) if comp_tiene_datos else "",
+                        int(minutos_compact_totales) if comp_tiene_datos else "",
+                        primera_nct["carretillero"] if primera_nct else "",
+                        primera_nct["pedido"] if primera_nct else "",
+                        primera_nct["cajas"] if primera_nct else "",
+                        primera_nct["tiempo"] if primera_nct else ""
+                    ])
+
+                    for extra_nct in ncts_validas[1:]:
+                        filas_a_enviar.append([
+                            fecha_str, turno_reub, "", "", "", "", "",
+                            extra_nct["carretillero"], extra_nct["pedido"], extra_nct["cajas"], extra_nct["tiempo"]
+                        ])
+
+                    response = post_apps_script({"action": "update_reub", "rows": filas_a_enviar})
+                    if response.status_code == 200:
+                        st.success("✅ ¡Registro guardado correctamente en Google Sheets!")
+                        st.balloons()
+
+                        st.session_state.num_ncts = 1
+                        st.session_state.reset_counter_reub += 1
+
+                        st.session_state.df_reub = cargar_registros_reub()
+                        st.session_state.scroll_top = True
+                        st.session_state.guardando_registro = False
+                        st.query_params["recarga"] = str(time.time())
+                        time.sleep(0.5)
+                        st.rerun()
+                    else:
+                        st.session_state.guardando_registro = False
+                        st.error(f"❌ Error al conectar con Google Sheets: {response.text}")
+                except Exception as e:
                     st.session_state.guardando_registro = False
-                    st.query_params["recarga"] = str(time.time())
-                    time.sleep(0.5)
-                    st.rerun()
-                else:
-                    st.session_state.guardando_registro = False
-                    st.error(f"❌ Error al conectar con Google Sheets: {response.text}")
-            except Exception as e:
-                st.session_state.guardando_registro = False
-                st.error(f"❌ Error al procesar: {e}")
+                    st.error(f"❌ Error al procesar: {e}")
 
     st.divider()
     st.subheader("📊 Últimos 5 Registros (Reub, Comp y NCT's)")
@@ -985,6 +1073,7 @@ elif modo_app == "Preparación Cargas":
     tiempo_prep_cli_totales = 0
     num_p_cli_prep = 0
     num_p_reenf = 0
+    reenfardar = "No"
 
     if activar_prep_cli:
         st.markdown("#### 1. Preparación Cargas Cliente")
@@ -1057,42 +1146,84 @@ elif modo_app == "Preparación Cargas":
         if not activar_prep_cli and not activar_prep_mail and not activar_prep_persan:
             st.warning("⚠️ Marca al menos uno de los tres apartados antes de guardar.")
         else:
-            st.session_state.guardando_registro = True
-            try:
-                fila_prep = [[
-                    fecha_prep.strftime("%Y-%m-%d"),
-                    "", "", turno_prep,
-                    int(num_p_cli_prep) if activar_prep_cli else "",
-                    ", ".join(carrs_cli_prep) if activar_prep_cli else "",
-                    int(tiempo_prep_cli_totales) if activar_prep_cli else "",
-                    int(num_p_reenf) if (activar_prep_cli and num_p_reenf > 0) else "",
-                    int(num_p_mail_prep) if activar_prep_mail else "",
-                    ", ".join(carrs_mail_prep) if activar_prep_mail else "",
-                    int(tiempo_prep_mail_totales) if activar_prep_mail else "",
-                    int(num_p_persan_prep) if activar_prep_persan else "",
-                    ", ".join(carrs_persan_prep) if activar_prep_persan else "",
-                    int(tiempo_prep_persan_totales) if activar_prep_persan else ""
-                ]]
+            prep_cli_tiene_datos = activar_prep_cli and (
+                bool(carrs_cli_prep) or int(num_p_cli_prep) > 0 or tiempo_prep_cli_totales > 0 or (reenfardar == "Sí" and int(num_p_reenf) > 0)
+            )
+            prep_mail_tiene_datos = activar_prep_mail and (
+                bool(carrs_mail_prep) or int(num_p_mail_prep) > 0 or tiempo_prep_mail_totales > 0
+            )
+            prep_persan_tiene_datos = activar_prep_persan and (
+                bool(carrs_persan_prep) or int(num_p_persan_prep) > 0 or tiempo_prep_persan_totales > 0
+            )
 
-                response = post_apps_script({"action": "update_prep_cargas", "rows": fila_prep})
-                if response.status_code == 200:
-                    st.success("✅ ¡Registro de Preparación de Cargas guardado correctamente!")
-                    st.balloons()
+            errores_prep = []
 
-                    st.session_state.reset_counter_prep += 1
+            if activar_prep_cli and prep_cli_tiene_datos:
+                if not carrs_cli_prep:
+                    errores_prep.append("En Preparación Cargas Cliente no se ha seleccionado ningún carretillero.")
+                if int(num_p_cli_prep) <= 0:
+                    errores_prep.append("En Preparación Cargas Cliente no se ha indicado el Nº de Pallets (está en 0).")
+                if tiempo_prep_cli_totales <= 0:
+                    errores_prep.append("En Preparación Cargas Cliente no se ha indicado el tiempo en operación (está en 0).")
 
-                    st.session_state.df_prep_cargas = cargar_registros_prep_cargas()
-                    st.session_state.scroll_top = True
+            if activar_prep_mail and prep_mail_tiene_datos:
+                if not carrs_mail_prep:
+                    errores_prep.append("En Preparación Mailing no se ha seleccionado ningún carretillero.")
+                if int(num_p_mail_prep) <= 0:
+                    errores_prep.append("En Preparación Mailing no se ha indicado el Nº de Pallets (está en 0).")
+                if tiempo_prep_mail_totales <= 0:
+                    errores_prep.append("En Preparación Mailing no se ha indicado el tiempo en operación (está en 0).")
+
+            if activar_prep_persan and prep_persan_tiene_datos:
+                if not carrs_persan_prep:
+                    errores_prep.append("En Preparación Persán no se ha seleccionado ningún carretillero.")
+                if int(num_p_persan_prep) <= 0:
+                    errores_prep.append("En Preparación Persán no se ha indicado el Nº de Pallets (está en 0).")
+                if tiempo_prep_persan_totales <= 0:
+                    errores_prep.append("En Preparación Persán no se ha indicado el tiempo en operación (está en 0).")
+
+            if not prep_cli_tiene_datos and not prep_mail_tiene_datos and not prep_persan_tiene_datos:
+                st.warning("⚠️ Has marcado uno o más apartados pero no se han rellenado datos ni cantidades mayores que 0; no se enviará nada a Google Sheets.")
+            elif errores_prep:
+                for err in errores_prep:
+                    st.error(f"❌ {err}")
+            else:
+                st.session_state.guardando_registro = True
+                try:
+                    fila_prep = [[
+                        fecha_prep.strftime("%Y-%m-%d"),
+                        "", "", turno_prep,
+                        int(num_p_cli_prep) if prep_cli_tiene_datos else "",
+                        ", ".join(carrs_cli_prep) if prep_cli_tiene_datos else "",
+                        int(tiempo_prep_cli_totales) if prep_cli_tiene_datos else "",
+                        int(num_p_reenf) if (prep_cli_tiene_datos and reenfardar == "Sí" and int(num_p_reenf) > 0) else "",
+                        int(num_p_mail_prep) if prep_mail_tiene_datos else "",
+                        ", ".join(carrs_mail_prep) if prep_mail_tiene_datos else "",
+                        int(tiempo_prep_mail_totales) if prep_mail_tiene_datos else "",
+                        int(num_p_persan_prep) if prep_persan_tiene_datos else "",
+                        ", ".join(carrs_persan_prep) if prep_persan_tiene_datos else "",
+                        int(tiempo_prep_persan_totales) if prep_persan_tiene_datos else ""
+                    ]]
+
+                    response = post_apps_script({"action": "update_prep_cargas", "rows": fila_prep})
+                    if response.status_code == 200:
+                        st.success("✅ ¡Registro de Preparación de Cargas guardado correctamente!")
+                        st.balloons()
+
+                        st.session_state.reset_counter_prep += 1
+
+                        st.session_state.df_prep_cargas = cargar_registros_prep_cargas()
+                        st.session_state.scroll_top = True
+                        st.session_state.guardando_registro = False
+                        st.query_params["recarga"] = str(time.time())
+                        time.sleep(0.5)
+                        st.rerun()
+                    else:
+                        st.session_state.guardando_registro = False
+                        st.error(f"❌ Error al conectar con Google Sheets: {response.text}")
+                except Exception as e:
                     st.session_state.guardando_registro = False
-                    st.query_params["recarga"] = str(time.time())
-                    time.sleep(0.5)
-                    st.rerun()
-                else:
-                    st.session_state.guardando_registro = False
-                    st.error(f"❌ Error al conectar con Google Sheets: {response.text}")
-            except Exception as e:
-                st.session_state.guardando_registro = False
-                st.error(f"❌ Error al procesar: {e}")
+                    st.error(f"❌ Error al procesar: {e}")
 
     st.divider()
     st.subheader("📊 Últimos 5 Registros (Preparación Cargas)")
@@ -1153,9 +1284,9 @@ elif modo_app == "Archivos del Turno":
         if not activar_subir_reub and not activar_subir_comp:
             st.warning("⚠️ Marca al menos uno de los dos subapartados antes de guardar.")
         elif activar_subir_reub and archivo_reub_subido is None:
-            st.error("Has marcado 'Subir Excel Reubicaciones', pero no has adjuntado ningún archivo.")
+            st.error("❌ No se ha adjuntado ningún archivo para 'Subir Excel Reubicaciones'.")
         elif activar_subir_comp and archivo_comp_subido is None:
-            st.error("Has marcado 'Subir Archivo Compactación/NCT's', pero no has adjuntado ninguna foto.")
+            st.error("❌ No se ha adjuntado ninguna foto para 'Subir Archivo Compactación/NCT's'.")
         else:
             st.session_state.guardando_registro = True
             try:
