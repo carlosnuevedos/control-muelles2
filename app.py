@@ -174,6 +174,24 @@ COLS_NECESARIAS_ARCHIVOS_TURNO = [
     "Fecha Registro", "Mes", "Dia", "Semana", "Turno", "Archivo Reub.", "Archivo Comp."
 ]
 
+# --- PETICIONES HTTP ROBUSTAS CON TIMEOUT Y REINTENTOS ---
+def post_apps_script(payload, max_reintentos=2, timeout_seg=25, usar_nocache=False):
+    url = f"{WEB_APP_URL}?nocache={time.time()}" if usar_nocache else WEB_APP_URL
+    ultimo_error = None
+    for intento in range(1, max_reintentos + 2):
+        try:
+            resp = requests.post(url, json=payload, timeout=timeout_seg)
+            if resp.status_code == 200:
+                return resp
+            ultimo_error = requests.HTTPError(f"HTTP {resp.status_code}: {resp.text[:200]}", response=resp)
+        except requests.RequestException as exc:
+            ultimo_error = exc
+
+        if intento <= max_reintentos:
+            time.sleep(0.8 * intento)
+
+    raise ultimo_error
+
 # --- FUNCIONES DE LECTURA ROBUSTAS ---
 def procesar_filas_hoja(raw_rows, cols_esperadas):
     if not raw_rows or len(raw_rows) <= 4:
@@ -187,65 +205,32 @@ def procesar_filas_hoja(raw_rows, cols_esperadas):
         return pd.DataFrame(columns=cols_esperadas)
     return pd.DataFrame(datos_validos, columns=cols_esperadas)
 
-def cargar_registros_lanzaderas():
+def leer_hoja_segura(action_name, cols_esperadas):
     try:
-        url_fresca = f"{WEB_APP_URL}?nocache={time.time()}"
-        response = requests.post(url_fresca, json={"action": "leer"})
+        response = post_apps_script({"action": action_name}, max_reintentos=1, timeout_seg=20, usar_nocache=True)
         if response.status_code == 200:
-            return procesar_filas_hoja(response.json().get("rows", []), COLS_NECESARIAS_LANZADERAS)
+            return procesar_filas_hoja(response.json().get("rows", []), cols_esperadas)
     except Exception:
         pass
-    return pd.DataFrame(columns=COLS_NECESARIAS_LANZADERAS)
+    return pd.DataFrame(columns=cols_esperadas)
+
+def cargar_registros_lanzaderas():
+    return leer_hoja_segura("leer", COLS_NECESARIAS_LANZADERAS)
 
 def cargar_registros_clientes():
-    try:
-        url_fresca = f"{WEB_APP_URL}?nocache={time.time()}"
-        response = requests.post(url_fresca, json={"action": "leer_clientes"})
-        if response.status_code == 200:
-            return procesar_filas_hoja(response.json().get("rows", []), COLS_NECESARIAS_CLIENTES)
-    except Exception:
-        pass
-    return pd.DataFrame(columns=COLS_NECESARIAS_CLIENTES)
+    return leer_hoja_segura("leer_clientes", COLS_NECESARIAS_CLIENTES)
 
 def cargar_registros_produccion():
-    try:
-        url_fresca = f"{WEB_APP_URL}?nocache={time.time()}"
-        response = requests.post(url_fresca, json={"action": "leer_produccion"})
-        if response.status_code == 200:
-            return procesar_filas_hoja(response.json().get("rows", []), COLS_NECESARIAS_PRODUCCION)
-    except Exception:
-        pass
-    return pd.DataFrame(columns=COLS_NECESARIAS_PRODUCCION)
+    return leer_hoja_segura("leer_produccion", COLS_NECESARIAS_PRODUCCION)
 
 def cargar_registros_reub():
-    try:
-        url_fresca = f"{WEB_APP_URL}?nocache={time.time()}"
-        response = requests.post(url_fresca, json={"action": "leer_reub"})
-        if response.status_code == 200:
-            return procesar_filas_hoja(response.json().get("rows", []), COLS_NECESARIAS_REUB)
-    except Exception:
-        pass
-    return pd.DataFrame(columns=COLS_NECESARIAS_REUB)
+    return leer_hoja_segura("leer_reub", COLS_NECESARIAS_REUB)
 
 def cargar_registros_prep_cargas():
-    try:
-        url_fresca = f"{WEB_APP_URL}?nocache={time.time()}"
-        response = requests.post(url_fresca, json={"action": "leer_prep_cargas"})
-        if response.status_code == 200:
-            return procesar_filas_hoja(response.json().get("rows", []), COLS_NECESARIAS_PREP_CARGAS)
-    except Exception:
-        pass
-    return pd.DataFrame(columns=COLS_NECESARIAS_PREP_CARGAS)
+    return leer_hoja_segura("leer_prep_cargas", COLS_NECESARIAS_PREP_CARGAS)
 
 def cargar_registros_archivos_turno():
-    try:
-        url_fresca = f"{WEB_APP_URL}?nocache={time.time()}"
-        response = requests.post(url_fresca, json={"action": "leer_archivos_turno"})
-        if response.status_code == 200:
-            return procesar_filas_hoja(response.json().get("rows", []), COLS_NECESARIAS_ARCHIVOS_TURNO)
-    except Exception:
-        pass
-    return pd.DataFrame(columns=COLS_NECESARIAS_ARCHIVOS_TURNO)
+    return leer_hoja_segura("leer_archivos_turno", COLS_NECESARIAS_ARCHIVOS_TURNO)
 
 # Cargar estados en memoria
 if "df_registros" not in st.session_state: st.session_state.df_registros = cargar_registros_lanzaderas()
@@ -254,7 +239,21 @@ if "df_produccion" not in st.session_state: st.session_state.df_produccion = car
 if "df_reub" not in st.session_state: st.session_state.df_reub = cargar_registros_reub()
 if "df_prep_cargas" not in st.session_state: st.session_state.df_prep_cargas = cargar_registros_prep_cargas()
 if "df_archivos_turno" not in st.session_state: st.session_state.df_archivos_turno = cargar_registros_archivos_turno()
-if "reset_counter_archivos" not in st.session_state: st.session_state.reset_counter_archivos = 0
+
+# Contadores de reseteo por sección para limpiar widgets por completo tras guardar
+for _sec_key in [
+    "reset_counter_lanz",
+    "reset_counter_cli",
+    "reset_counter_prod",
+    "reset_counter_reub",
+    "reset_counter_prep",
+    "reset_counter_archivos",
+]:
+    if _sec_key not in st.session_state:
+        st.session_state[_sec_key] = 0
+
+if "guardando_registro" not in st.session_state:
+    st.session_state.guardando_registro = False
 
 zona_espana = timezone(timedelta(hours=1))
 fecha_hoy_local = datetime.now(zona_espana).date() if hasattr(datetime, 'now') else datetime.now().date()
@@ -300,6 +299,8 @@ modo_app = st.sidebar.radio(
 # SECCIÓN 1: CONTROL DE LANZADERAS
 # ==============================================================================
 if modo_app == "Control Lanzaderas":
+    r_lanz = st.session_state.reset_counter_lanz
+
     if icono_lanzadera_base64:
         st.markdown(f"<h3 style='display: flex; align-items: center;'><img src='data:image/png;base64,{icono_lanzadera_base64}' class='seccion-icono'> Nuevo Registro de Vehículo (Lanzaderas)</h3>", unsafe_allow_html=True)
     else:
@@ -317,27 +318,28 @@ if modo_app == "Control Lanzaderas":
         ])
 
     col_f1, col_f2 = st.columns(2)
-    with col_f1: fecha_registro = st.date_input("Fecha del Registro", value=fecha_hoy_local, key="f_lanz")
+    with col_f1: fecha_registro = st.date_input("Fecha del Registro", value=fecha_hoy_local, key=f"f_lanz_{r_lanz}")
     with col_f2:
         st.markdown('<p style="font-size: 14px; font-weight: 600; margin-bottom: 6px; color: inherit;">Carretillero(s)</p>', unsafe_allow_html=True)
+        clave_multi_lanz = f"multi_carretilleros_lanz_{r_lanz}"
         carretilleros_lanz_sel = st.multiselect(
             "Carretillero(s)",
             carretilleros_actuales,
             placeholder="Selecciona uno o varios",
             label_visibility="collapsed",
-            key="multi_carretilleros_lanz"
+            key=clave_multi_lanz
         )
         if st.session_state.modo_carr_lanz == "➕ Añadir nuevo":
             col_nc1, col_nc2 = st.columns([0.75, 0.25])
-            with col_nc1: nuevo_carr = st.text_input("Nombre", placeholder="Ej: J. Pérez", label_visibility="collapsed", key="input_nuevo_carr_lanz").strip()
-            with col_nc2: btn_add_carr = st.button("Añadir", key="btn_guardar_nuevo_carr_lanz")
+            with col_nc1: nuevo_carr = st.text_input("Nombre", placeholder="Ej: J. Pérez", label_visibility="collapsed", key=f"input_nuevo_carr_lanz_{r_lanz}").strip()
+            with col_nc2: btn_add_carr = st.button("Añadir", key=f"btn_guardar_nuevo_carr_lanz_{r_lanz}")
             if btn_add_carr and nuevo_carr:
                 if nuevo_carr not in st.session_state.carretilleros_extra:
                     st.session_state.carretilleros_extra.append(nuevo_carr)
-                actuales = list(st.session_state.get("multi_carretilleros_lanz", []))
+                actuales = list(st.session_state.get(clave_multi_lanz, []))
                 if nuevo_carr not in actuales:
                     actuales.append(nuevo_carr)
-                st.session_state["multi_carretilleros_lanz"] = actuales
+                st.session_state[clave_multi_lanz] = actuales
                 st.session_state.modo_carr_lanz = "Seleccionar existente"
                 st.rerun()
 
@@ -347,7 +349,7 @@ if modo_app == "Control Lanzaderas":
             index=0 if st.session_state.modo_carr_lanz == "Seleccionar existente" else 1,
             horizontal=True,
             label_visibility="collapsed",
-            key="radio_modo_carr_lanz"
+            key=f"radio_modo_carr_lanz_{r_lanz}"
         )
         if nuevo_modo_carr != st.session_state.modo_carr_lanz:
             st.session_state.modo_carr_lanz = nuevo_modo_carr
@@ -356,17 +358,17 @@ if modo_app == "Control Lanzaderas":
     with col_f1:
         st.markdown("##### Matrícula del Vehículo")
         if st.session_state.modo_mat == "Seleccionar existente":
-            matricula = st.selectbox("Matrícula", matriculas_guardadas if matriculas_guardadas else [""], label_visibility="collapsed", key="select_mat_existente_lanz")
+            matricula = st.selectbox("Matrícula", matriculas_guardadas if matriculas_guardadas else [""], label_visibility="collapsed", key=f"select_mat_existente_lanz_{r_lanz}")
         else:
-            matricula = st.text_input("Nueva matrícula", placeholder="Ej: 1234ABC", label_visibility="collapsed", key="input_nueva_mat_lanz").strip().upper()
+            matricula = st.text_input("Nueva matrícula", placeholder="Ej: 1234ABC", label_visibility="collapsed", key=f"input_nueva_mat_lanz_{r_lanz}").strip().upper()
 
-        nuevo_modo_mat = st.radio("Modo Matrícula", ["Seleccionar existente", "Escribir nueva"], index=0 if st.session_state.modo_mat == "Seleccionar existente" else 1, horizontal=True, label_visibility="collapsed", key="radio_modo_mat_lanz")
+        nuevo_modo_mat = st.radio("Modo Matrícula", ["Seleccionar existente", "Escribir nueva"], index=0 if st.session_state.modo_mat == "Seleccionar existente" else 1, horizontal=True, label_visibility="collapsed", key=f"radio_modo_mat_lanz_{r_lanz}")
         if nuevo_modo_mat != st.session_state.modo_mat:
             st.session_state.modo_mat = nuevo_modo_mat
             st.rerun()
 
     st.divider()
-    activar_descarga = st.checkbox("📥 Registrar DESCARGA de mercancía", key="chk_descarga")
+    activar_descarga = st.checkbox("📥 Registrar DESCARGA de mercancía", key=f"chk_descarga_{r_lanz}")
     albaran_descarga = ""
     pallets_descarga = 33
     d_llegada_h = d_llegada_m = d_inicio_h = d_inicio_m = d_fin_h = d_fin_m = 8
@@ -375,27 +377,27 @@ if modo_app == "Control Lanzaderas":
     if activar_descarga:
         st.markdown("#### Tiempos de Descarga")
         col_d1, col_d2 = st.columns(2)
-        with col_d1: albaran_descarga = st.text_input("Nº de Albarán (Descarga)", key="alb_desc")
+        with col_d1: albaran_descarga = st.text_input("Nº de Albarán (Descarga)", key=f"alb_desc_{r_lanz}")
         with col_d2:
-            opcion_pallets_d = st.selectbox("Pallets Descargados", ["33", "26", "Otra cantidad"], key="opt_p_desc")
-            pallets_descarga = st.number_input("Especifica cantidad", min_value=1, max_value=200, value=33, key="p_desc_otro") if opcion_pallets_d == "Otra cantidad" else int(opcion_pallets_d)
+            opcion_pallets_d = st.selectbox("Pallets Descargados", ["33", "26", "Otra cantidad"], key=f"opt_p_desc_{r_lanz}")
+            pallets_descarga = st.number_input("Especifica cantidad", min_value=1, max_value=200, value=33, key=f"p_desc_otro_{r_lanz}") if opcion_pallets_d == "Otra cantidad" else int(opcion_pallets_d)
 
         c_lh, c_lm = st.columns(2)
-        with c_lh: d_llegada_h = st.selectbox("Hora Llegada", lista_horas, index=8, key="dl_h")
-        with c_lm: d_llegada_m = st.selectbox("Minutos Llegada", lista_minutos, index=0, key="dl_m")
+        with c_lh: d_llegada_h = st.selectbox("Hora Llegada", lista_horas, index=8, key=f"dl_h_{r_lanz}")
+        with c_lm: d_llegada_m = st.selectbox("Minutos Llegada", lista_minutos, index=0, key=f"dl_m_{r_lanz}")
         c_ih, c_im = st.columns(2)
-        with c_ih: d_inicio_h = st.selectbox("Hora Inicio", lista_horas, index=8, key="di_h")
-        with c_im: d_inicio_m = st.selectbox("Minutos Inicio", lista_minutos, index=0, key="di_m")
+        with c_ih: d_inicio_h = st.selectbox("Hora Inicio", lista_horas, index=8, key=f"di_h_{r_lanz}")
+        with c_im: d_inicio_m = st.selectbox("Minutos Inicio", lista_minutos, index=0, key=f"di_m_{r_lanz}")
         c_fh, c_fm = st.columns(2)
-        with c_fh: d_fin_h = st.selectbox("Hora Fin", lista_horas, index=9, key="df_h")
-        with c_fm: d_fin_m = st.selectbox("Minutos Fin", lista_minutos, index=0, key="df_m")
+        with c_fh: d_fin_h = st.selectbox("Hora Fin", lista_horas, index=9, key=f"df_h_{r_lanz}")
+        with c_fm: d_fin_m = st.selectbox("Minutos Fin", lista_minutos, index=0, key=f"df_m_{r_lanz}")
 
         t_lleg_d = (d_llegada_h * 60) + d_llegada_m
         t_ini_d = (d_inicio_h * 60) + d_inicio_m
         t_fin_d = (d_fin_h * 60) + d_fin_m
 
     st.divider()
-    activar_carga = st.checkbox("📤 Registrar CARGA de mercancía", key="chk_carga")
+    activar_carga = st.checkbox("📤 Registrar CARGA de mercancía", key=f"chk_carga_{r_lanz}")
     albaran_carga = ""
     pallets_carga = 33
     c_llegada_h = c_inicio_h = 9
@@ -407,44 +409,45 @@ if modo_app == "Control Lanzaderas":
     if activar_carga:
         st.markdown("#### Tiempos y Referencia de Carga")
         col_tc1, col_tc2, col_tc3 = st.columns(3)
-        with col_tc1: tipo_lanzadera = st.selectbox("Tipo de Referencia", ["P (Lanzadera)", "M (Lanzadera)", "Albarán Personalizado"], key="tipo_lanz")
+        with col_tc1: tipo_lanzadera = st.selectbox("Tipo de Referencia", ["P (Lanzadera)", "M (Lanzadera)", "Albarán Personalizado"], key=f"tipo_lanz_{r_lanz}")
 
         str_fecha_ddmmaa = fecha_registro.strftime("%d%m%y")
+        clave_alb_lanz = f"input_albaran_lanz_{r_lanz}"
         if tipo_lanzadera in ["P (Lanzadera)", "M (Lanzadera)"]:
             letra_prefijo = "P" if tipo_lanzadera.startswith("P") else "M"
             siguiente_num = 1
             if not st.session_state.df_registros.empty and "Albarán" in st.session_state.df_registros.columns:
                 prefijo_buscado = f"{letra_prefijo}{str_fecha_ddmmaa}-".upper()
                 siguiente_num = sum(1 for alb in st.session_state.df_registros["Albarán"] if str(alb).strip().upper().startswith(prefijo_buscado)) + 1
-            st.session_state["input_albaran_lanz"] = f"{letra_prefijo}{str_fecha_ddmmaa}-{siguiente_num}"
-            with col_tc2: albaran_carga = st.text_input("Nº Albarán", key="input_albaran_lanz")
+            st.session_state[clave_alb_lanz] = f"{letra_prefijo}{str_fecha_ddmmaa}-{siguiente_num}"
+            with col_tc2: albaran_carga = st.text_input("Nº Albarán", key=clave_alb_lanz)
         else:
-            with col_tc2: albaran_carga = st.text_input("Nº Albarán", placeholder="Ej: ALB-12345", key="input_albaran_custom")
+            with col_tc2: albaran_carga = st.text_input("Nº Albarán", placeholder="Ej: ALB-12345", key=f"input_albaran_custom_{r_lanz}")
 
         with col_tc3:
-            opcion_pallets_c = st.selectbox("Pallets Cargados", ["33", "26", "Otra cantidad"], key="opt_p_carg")
-            pallets_carga = st.number_input("Especifica pallets", min_value=1, max_value=200, value=33, key="p_carg_otro") if opcion_pallets_c == "Otra cantidad" else int(opcion_pallets_c)
+            opcion_pallets_c = st.selectbox("Pallets Cargados", ["33", "26", "Otra cantidad"], key=f"opt_p_carg_{r_lanz}")
+            pallets_carga = st.number_input("Especifica pallets", min_value=1, max_value=200, value=33, key=f"p_carg_otro_{r_lanz}") if opcion_pallets_c == "Otra cantidad" else int(opcion_pallets_c)
 
         if activar_descarga:
             c_llegada_h, c_llegada_m = d_fin_h, d_fin_m
         else:
             cl_lh, cl_lm = st.columns(2)
-            with cl_lh: c_llegada_h = st.selectbox("Hora Llegada (Carga)", lista_horas, index=9, key="cl_h")
-            with cl_lm: c_llegada_m = st.selectbox("Minutos Llegada (Carga)", lista_minutos, index=0, key="cl_m")
+            with cl_lh: c_llegada_h = st.selectbox("Hora Llegada (Carga)", lista_horas, index=9, key=f"cl_h_{r_lanz}")
+            with cl_lm: c_llegada_m = st.selectbox("Minutos Llegada (Carga)", lista_minutos, index=0, key=f"cl_m_{r_lanz}")
 
         ci_h, ci_im = st.columns(2)
-        with ci_h: c_inicio_h = st.selectbox("Hora Inicio (Carga)", lista_horas, index=c_llegada_h, key="ci_h")
-        with ci_im: c_inicio_m = st.selectbox("Minutos Inicio (Carga)", lista_minutos, index=0, key="ci_im")
+        with ci_h: c_inicio_h = st.selectbox("Hora Inicio (Carga)", lista_horas, index=c_llegada_h, key=f"ci_h_{r_lanz}")
+        with ci_im: c_inicio_m = st.selectbox("Minutos Inicio (Carga)", lista_minutos, index=0, key=f"ci_im_{r_lanz}")
         cf_h, cf_fm = st.columns(2)
-        with cf_h: c_fin_h = st.selectbox("Hora Fin (Carga)", lista_horas, index=9, key="cf_h")
-        with cf_fm: c_fin_m = st.selectbox("Minutos Fin (Carga)", lista_minutos, index=0, key="cf_fm")
+        with cf_h: c_fin_h = st.selectbox("Hora Fin (Carga)", lista_horas, index=9, key=f"cf_h_{r_lanz}")
+        with cf_fm: c_fin_m = st.selectbox("Minutos Fin (Carga)", lista_minutos, index=0, key=f"cf_fm_{r_lanz}")
 
         t_lleg_c = (c_llegada_h * 60) + c_llegada_m
         t_ini_c = (c_inicio_h * 60) + c_inicio_m
         t_fin_c = (c_fin_h * 60) + c_fin_m
 
-    incidencias = st.text_area("Incidencias Generales (opcional)", key="incidencias_input_lanz")
-    submitted_lanz = st.button("Guardar Registros (Lanzaderas)")
+    incidencias = st.text_area("Incidencias Generales (opcional)", key=f"incidencias_input_lanz_{r_lanz}")
+    submitted_lanz = st.button("Guardar Registros (Lanzaderas)", disabled=st.session_state.guardando_registro, key=f"btn_sub_lanz_{r_lanz}")
 
     if submitted_lanz:
         str_carrs_lanz = ", ".join(carretilleros_lanz_sel).strip()
@@ -452,6 +455,7 @@ if modo_app == "Control Lanzaderas":
         elif not str_carrs_lanz: st.error("Selecciona al menos un carretillero.")
         elif not activar_descarga and not activar_carga: st.warning("Marca al menos Descarga o Carga.")
         else:
+            st.session_state.guardando_registro = True
             try:
                 nuevos_datos = []
                 if activar_descarga:
@@ -473,27 +477,23 @@ if modo_app == "Control Lanzaderas":
                         int(pallets_carga), str_carrs_lanz, calcular_turno(c_inicio_h, c_inicio_m), incidencias.strip()
                     ])
 
-                response = requests.post(WEB_APP_URL, json={"action": "update", "rows": nuevos_datos})
+                response = post_apps_script({"action": "update", "rows": nuevos_datos})
                 if response.status_code == 200:
                     st.success(f"✅ ¡Guardado en Google Sheets para **{matricula.upper()}**!")
                     st.balloons()
 
-                    claves_lanz = [
-                        "f_lanz", "multi_carretilleros_lanz", "input_nuevo_carr_lanz", "radio_modo_carr_lanz",
-                        "select_mat_existente_lanz", "input_nueva_mat_lanz", "radio_modo_mat_lanz", "chk_descarga",
-                        "alb_desc", "opt_p_desc", "p_desc_otro", "dl_h", "dl_m", "di_h", "di_m", "df_h", "df_m",
-                        "chk_carga", "tipo_lanz", "input_albaran_lanz", "input_albaran_custom", "opt_p_carg", "p_carg_otro",
-                        "cl_h", "cl_m", "ci_h", "ci_m", "cf_h", "cf_m", "incidencias_input_lanz", "modo_mat", "modo_carr_lanz"
-                    ]
-                    for c in claves_lanz:
-                        if c in st.session_state: del st.session_state[c]
+                    st.session_state.modo_mat = "Seleccionar existente"
+                    st.session_state.modo_carr_lanz = "Seleccionar existente"
+                    st.session_state.reset_counter_lanz += 1
 
                     st.session_state.df_registros = cargar_registros_lanzaderas()
                     st.session_state.scroll_top = True
+                    st.session_state.guardando_registro = False
                     st.query_params["recarga"] = str(time.time())
                     time.sleep(0.5)
                     st.rerun()
             except Exception as e:
+                st.session_state.guardando_registro = False
                 st.error(f"❌ Error: {e}")
 
     st.divider()
@@ -508,6 +508,8 @@ if modo_app == "Control Lanzaderas":
 # SECCIÓN 2: CARGAS DE CLIENTE
 # ==============================================================================
 elif modo_app == "Cargas de Cliente":
+    r_cli = st.session_state.reset_counter_cli
+
     if icono_clientes_base64:
         st.markdown(f"<h3 style='display: flex; align-items: center;'><img src='data:image/png;base64,{icono_clientes_base64}' class='seccion-icono'> Nuevo Registro de Carga de Cliente</h3>", unsafe_allow_html=True)
     else:
@@ -518,29 +520,30 @@ elif modo_app == "Cargas de Cliente":
 
     col_c1, col_c2 = st.columns(2)
     with col_c1:
-        fecha_cliente = st.date_input("Fecha del Registro", value=fecha_hoy_local, key="f_cli")
-        transporte = st.text_input("Número de Transporte", placeholder="Ej: TR-98765", key="num_transporte")
+        fecha_cliente = st.date_input("Fecha del Registro", value=fecha_hoy_local, key=f"f_cli_{r_cli}")
+        transporte = st.text_input("Número de Transporte", placeholder="Ej: TR-98765", key=f"num_transporte_{r_cli}")
 
     with col_c2:
         st.markdown('<p style="font-size: 14px; font-weight: 600; margin-bottom: 6px; color: inherit;">Carretillero(s)</p>', unsafe_allow_html=True)
+        clave_multi_cli = f"multi_carr_cli_{r_cli}"
         carretilleros_cli_sel = st.multiselect(
             "Carretillero(s) (Cliente)",
             carretilleros_actuales,
             placeholder="Selecciona uno o varios",
             label_visibility="collapsed",
-            key="multi_carr_cli"
+            key=clave_multi_cli
         )
         if st.session_state.modo_carr_cli == "➕ Añadir nuevo":
             col_nc1, col_nc2 = st.columns([0.75, 0.25])
-            with col_nc1: nuevo_carr_cli = st.text_input("Nombre", placeholder="Ej: J. Pérez", label_visibility="collapsed", key="input_nuevo_carr_cli").strip()
-            with col_nc2: btn_add_carr_cli = st.button("Añadir", key="btn_guardar_nuevo_carr_cli")
+            with col_nc1: nuevo_carr_cli = st.text_input("Nombre", placeholder="Ej: J. Pérez", label_visibility="collapsed", key=f"input_nuevo_carr_cli_{r_cli}").strip()
+            with col_nc2: btn_add_carr_cli = st.button("Añadir", key=f"btn_guardar_nuevo_carr_cli_{r_cli}")
             if btn_add_carr_cli and nuevo_carr_cli:
                 if nuevo_carr_cli not in st.session_state.carretilleros_extra:
                     st.session_state.carretilleros_extra.append(nuevo_carr_cli)
-                actuales_cli = list(st.session_state.get("multi_carr_cli", []))
+                actuales_cli = list(st.session_state.get(clave_multi_cli, []))
                 if nuevo_carr_cli not in actuales_cli:
                     actuales_cli.append(nuevo_carr_cli)
-                st.session_state["multi_carr_cli"] = actuales_cli
+                st.session_state[clave_multi_cli] = actuales_cli
                 st.session_state.modo_carr_cli = "Seleccionar existente"
                 st.rerun()
 
@@ -550,7 +553,7 @@ elif modo_app == "Cargas de Cliente":
             index=0 if st.session_state.modo_carr_cli == "Seleccionar existente" else 1,
             horizontal=True,
             label_visibility="collapsed",
-            key="radio_modo_carr_cli"
+            key=f"radio_modo_carr_cli_{r_cli}"
         )
         if nuevo_modo_carr_cli != st.session_state.modo_carr_cli:
             st.session_state.modo_carr_cli = nuevo_modo_carr_cli
@@ -559,35 +562,36 @@ elif modo_app == "Cargas de Cliente":
         opcion_pallets_cli = st.selectbox(
             "Número de Pallets",
             ["33", "24", "21", "26", "50", "Otra cantidad"],
-            key="opt_pallets_cli"
+            key=f"opt_pallets_cli_{r_cli}"
         )
         if opcion_pallets_cli == "Otra cantidad":
-            num_pallets_cli = st.number_input("Especifica número de pallets", min_value=1, max_value=500, value=33, key="num_p_cli_otra")
+            num_pallets_cli = st.number_input("Especifica número de pallets", min_value=1, max_value=500, value=33, key=f"num_p_cli_otra_{r_cli}")
         else:
             num_pallets_cli = int(opcion_pallets_cli)
 
     st.markdown("#### Horarios y Control")
     c_ph1, c_ph2 = st.columns(2)
-    with c_ph1: ph_h = st.selectbox("Hora Picada", lista_horas, index=8, key="ph_h")
-    with c_ph2: ph_m = st.selectbox("Minutos Picada", lista_minutos, index=0, key="ph_m")
+    with c_ph1: ph_h = st.selectbox("Hora Picada", lista_horas, index=8, key=f"ph_h_{r_cli}")
+    with c_ph2: ph_m = st.selectbox("Minutos Picada", lista_minutos, index=0, key=f"ph_m_{r_cli}")
 
     c_ci1, c_ci2 = st.columns(2)
-    with c_ci1: ci_h = st.selectbox("Hora Comienzo", lista_horas, index=8, key="ci_cli_h")
-    with c_ci2: ci_m = st.selectbox("Minutos Comienzo", lista_minutos, index=0, key="ci_cli_m")
+    with c_ci1: ci_h = st.selectbox("Hora Comienzo", lista_horas, index=8, key=f"ci_cli_h_{r_cli}")
+    with c_ci2: ci_m = st.selectbox("Minutos Comienzo", lista_minutos, index=0, key=f"ci_cli_m_{r_cli}")
 
     c_cf1, c_cf2 = st.columns(2)
-    with c_cf1: cf_h = st.selectbox("Hora Fin", lista_horas, index=9, key="cf_cli_h")
-    with c_cf2: cf_m = st.selectbox("Minutos Fin", lista_minutos, index=0, key="cf_cli_m")
+    with c_cf1: cf_h = st.selectbox("Hora Fin", lista_horas, index=9, key=f"cf_cli_h_{r_cli}")
+    with c_cf2: cf_m = st.selectbox("Minutos Fin", lista_minutos, index=0, key=f"cf_cli_m_{r_cli}")
 
-    opcion_etiquetas = st.selectbox("¿Lleva etiquetas?", ["", "Sí", "No"], key="opt_etiquetas")
-    incidencias_cli = st.text_area("Incidencias (opcional)", key="inc_cli")
-    submitted_cli = st.button("Guardar Carga de Cliente")
+    opcion_etiquetas = st.selectbox("¿Lleva etiquetas?", ["", "Sí", "No"], key=f"opt_etiquetas_{r_cli}")
+    incidencias_cli = st.text_area("Incidencias (opcional)", key=f"inc_cli_{r_cli}")
+    submitted_cli = st.button("Guardar Carga de Cliente", disabled=st.session_state.guardando_registro, key=f"btn_sub_cli_{r_cli}")
 
     if submitted_cli:
         str_carrs_cli = ", ".join(carretilleros_cli_sel).strip()
         if not transporte: st.error("Introduce el número de transporte.")
         elif not str_carrs_cli: st.error("Selecciona al menos un carretillero.")
         else:
+            st.session_state.guardando_registro = True
             try:
                 t_picada, t_comienzo, t_fin = (ph_h * 60) + ph_m, (ci_h * 60) + ci_m, (cf_h * 60) + cf_m
                 fila_cliente = [[
@@ -596,25 +600,22 @@ elif modo_app == "Cargas de Cliente":
                     int(t_fin - t_comienzo), int(t_fin - t_picada), int(num_pallets_cli),
                     str_carrs_cli, opcion_etiquetas, calcular_turno(ci_h, ci_m), incidencias_cli.strip()
                 ]]
-                response = requests.post(WEB_APP_URL, json={"action": "update_cliente", "rows": fila_cliente})
+                response = post_apps_script({"action": "update_cliente", "rows": fila_cliente})
                 if response.status_code == 200:
                     st.success(f"✅ ¡Carga de cliente **{transporte.upper()}** guardada!")
                     st.balloons()
 
-                    claves_cli = [
-                        "f_cli", "num_transporte", "multi_carr_cli", "input_nuevo_carr_cli", "radio_modo_carr_cli",
-                        "opt_pallets_cli", "num_p_cli_otra", "ph_h", "ph_m", "ci_cli_h", "ci_cli_m", "cf_cli_h", "cf_cli_m",
-                        "opt_etiquetas", "inc_cli", "modo_carr_cli"
-                    ]
-                    for c in claves_cli:
-                        if c in st.session_state: del st.session_state[c]
+                    st.session_state.modo_carr_cli = "Seleccionar existente"
+                    st.session_state.reset_counter_cli += 1
 
                     st.session_state.df_clientes = cargar_registros_clientes()
                     st.session_state.scroll_top = True
+                    st.session_state.guardando_registro = False
                     st.query_params["recarga"] = str(time.time())
                     time.sleep(0.5)
                     st.rerun()
             except Exception as e:
+                st.session_state.guardando_registro = False
                 st.error(f"❌ Error: {e}")
 
     st.divider()
@@ -629,6 +630,8 @@ elif modo_app == "Cargas de Cliente":
 # SECCIÓN 3: PRODUCCIÓN
 # ==============================================================================
 elif modo_app == "Producción":
+    r_prod = st.session_state.reset_counter_prod
+
     if icono_pallet_base64:
         st.markdown(f"<h3 style='display: flex; align-items: center;'><img src='data:image/png;base64,{icono_pallet_base64}' class='seccion-icono'> Nuevo registro de Producción</h3>", unsafe_allow_html=True)
     else:
@@ -636,54 +639,56 @@ elif modo_app == "Producción":
 
     if "modo_carr_prod" not in st.session_state: st.session_state.modo_carr_prod = "Seleccionar existente"
     carretilleros_actuales = obtener_lista_carretilleros()
+    clave_sel_prod = f"sel_carr_prod_{r_prod}"
 
     col_p1, col_p2 = st.columns(2)
-    with col_p1: fecha_prod = st.date_input("Fecha del Registro", value=fecha_hoy_local, key="f_prod")
+    with col_p1: fecha_prod = st.date_input("Fecha del Registro", value=fecha_hoy_local, key=f"f_prod_{r_prod}")
     with col_p2:
         st.markdown('<p style="font-size: 14px; font-weight: 600; margin-bottom: 6px; color: inherit;">Carretillero</p>', unsafe_allow_html=True)
         if st.session_state.modo_carr_prod == "Seleccionar existente":
-            carretillero_prod = st.selectbox("Carretillero (Prod)", carretilleros_actuales, label_visibility="collapsed", key="sel_carr_prod")
+            carretillero_prod = st.selectbox("Carretillero (Prod)", carretilleros_actuales, label_visibility="collapsed", key=clave_sel_prod)
         else:
             col_nc1, col_nc2 = st.columns([0.75, 0.25])
-            with col_nc1: nuevo_carr_prod = st.text_input("Nombre", placeholder="Ej: J. Pérez", label_visibility="collapsed", key="input_nuevo_carr_prod").strip()
-            with col_nc2: btn_add_carr_prod = st.button("Añadir", key="btn_guardar_nuevo_carr_prod")
+            with col_nc1: nuevo_carr_prod = st.text_input("Nombre", placeholder="Ej: J. Pérez", label_visibility="collapsed", key=f"input_nuevo_carr_prod_{r_prod}").strip()
+            with col_nc2: btn_add_carr_prod = st.button("Añadir", key=f"btn_guardar_nuevo_carr_prod_{r_prod}")
             if btn_add_carr_prod and nuevo_carr_prod:
                 if nuevo_carr_prod not in st.session_state.carretilleros_extra: st.session_state.carretilleros_extra.append(nuevo_carr_prod)
                 st.success(f"¡'{nuevo_carr_prod}' añadido!")
-                st.session_state["sel_carr_prod"] = nuevo_carr_prod
+                st.session_state[clave_sel_prod] = nuevo_carr_prod
                 st.session_state.modo_carr_prod = "Seleccionar existente"
                 st.rerun()
             carretillero_prod = nuevo_carr_prod if nuevo_carr_prod else (carretilleros_actuales[0] if carretilleros_actuales else "")
 
-        nuevo_modo_carr_prod = st.radio("Modo Carretillero (Prod)", ["Seleccionar existente", "➕ Añadir nuevo"], index=0 if st.session_state.modo_carr_prod == "Seleccionar existente" else 1, horizontal=True, label_visibility="collapsed", key="radio_modo_carr_prod")
+        nuevo_modo_carr_prod = st.radio("Modo Carretillero (Prod)", ["Seleccionar existente", "➕ Añadir nuevo"], index=0 if st.session_state.modo_carr_prod == "Seleccionar existente" else 1, horizontal=True, label_visibility="collapsed", key=f"radio_modo_carr_prod_{r_prod}")
         if nuevo_modo_carr_prod != st.session_state.modo_carr_prod:
             st.session_state.modo_carr_prod = nuevo_modo_carr_prod
             st.rerun()
 
-    turno_prod = st.selectbox("Turno", ["Mañana", "Tarde", "Noche"], key="sel_turno_prod")
+    turno_prod = st.selectbox("Turno", ["Mañana", "Tarde", "Noche"], key=f"sel_turno_prod_{r_prod}")
 
     st.markdown("#### Número de pallets")
     col_pal1, col_pal2 = st.columns(2)
-    with col_pal1: pallets_maquilado = st.number_input("Pallets Maquilado", min_value=0, max_value=1000, value=0, key="num_p_maquilado")
-    with col_pal2: pallets_chequeo = st.number_input("Pallets Chequeo", min_value=0, max_value=1000, value=0, key="num_p_chequeo")
+    with col_pal1: pallets_maquilado = st.number_input("Pallets Maquilado", min_value=0, max_value=1000, value=0, key=f"num_p_maquilado_{r_prod}")
+    with col_pal2: pallets_chequeo = st.number_input("Pallets Chequeo", min_value=0, max_value=1000, value=0, key=f"num_p_chequeo_{r_prod}")
 
     st.markdown("#### Tiempo Empleado")
     st.write("**Tiempo Maquilado:**")
     col_tm1, col_tm2 = st.columns(2)
-    with col_tm1: tm_h = st.selectbox("Horas Maquilado", lista_horas_prod, index=0, key="tm_h")
-    with col_tm2: tm_m = st.selectbox("Minutos Maquilado", lista_minutos, index=0, key="tm_m")
+    with col_tm1: tm_h = st.selectbox("Horas Maquilado", lista_horas_prod, index=0, key=f"tm_h_{r_prod}")
+    with col_tm2: tm_m = st.selectbox("Minutos Maquilado", lista_minutos, index=0, key=f"tm_m_{r_prod}")
 
     st.write("**Tiempo Chequeo:**")
     col_tc1, col_tc2 = st.columns(2)
-    with col_tc1: tc_h = st.selectbox("Horas Chequeo", lista_horas_prod, index=0, key="tc_h")
-    with col_tc2: tc_m = st.selectbox("Minutos Chequeo", lista_minutos, index=0, key="tc_m")
+    with col_tc1: tc_h = st.selectbox("Horas Chequeo", lista_horas_prod, index=0, key=f"tc_h_{r_prod}")
+    with col_tc2: tc_m = st.selectbox("Minutos Chequeo", lista_minutos, index=0, key=f"tc_m_{r_prod}")
 
     minutos_maquilado_totales = (tm_h * 60) + tm_m
     minutos_chequeo_totales = (tc_h * 60) + tc_m
 
-    submitted_prod = st.button("Guardar Registro de Producción")
+    submitted_prod = st.button("Guardar Registro de Producción", disabled=st.session_state.guardando_registro, key=f"btn_sub_prod_{r_prod}")
 
     if submitted_prod:
+        st.session_state.guardando_registro = True
         try:
             fila_produccion = [[
                 fecha_prod.strftime("%Y-%m-%d"),
@@ -695,26 +700,25 @@ elif modo_app == "Producción":
                 turno_prod
             ]]
 
-            response = requests.post(WEB_APP_URL, json={"action": "update_produccion", "rows": fila_produccion})
+            response = post_apps_script({"action": "update_produccion", "rows": fila_produccion})
             if response.status_code == 200:
                 st.success("✅ ¡Registro de Producción guardado correctamente!")
                 st.balloons()
 
-                claves_prod = [
-                    "f_prod", "sel_carr_prod", "input_nuevo_carr_prod", "radio_modo_carr_prod",
-                    "sel_turno_prod", "num_p_maquilado", "num_p_chequeo", "tm_h", "tm_m", "tc_h", "tc_m", "modo_carr_prod"
-                ]
-                for c in claves_prod:
-                    if c in st.session_state: del st.session_state[c]
+                st.session_state.modo_carr_prod = "Seleccionar existente"
+                st.session_state.reset_counter_prod += 1
 
                 st.session_state.df_produccion = cargar_registros_produccion()
                 st.session_state.scroll_top = True
+                st.session_state.guardando_registro = False
                 st.query_params["recarga"] = str(time.time())
                 time.sleep(0.5)
                 st.rerun()
             else:
+                st.session_state.guardando_registro = False
                 st.error(f"❌ Error al conectar con Google Sheets: {response.text}")
         except Exception as e:
+            st.session_state.guardando_registro = False
             st.error(f"❌ Error al procesar: {e}")
 
     st.divider()
@@ -729,6 +733,8 @@ elif modo_app == "Producción":
 # SECCIÓN 4: REUBICACIONES, COMPACTACIONES Y NCT'S
 # ==============================================================================
 elif modo_app == "Reubicaciones, Compactaciones y NCT's":
+    r_reub = st.session_state.reset_counter_reub
+
     if icono_carretilla_base64:
         st.markdown(f"<h3 style='display: flex; align-items: center;'><img src='data:image/png;base64,{icono_carretilla_base64}' class='seccion-icono'> Reubicaciones, Compactaciones y NCT's</h3>", unsafe_allow_html=True)
     else:
@@ -738,12 +744,12 @@ elif modo_app == "Reubicaciones, Compactaciones y NCT's":
 
     st.markdown("#### Datos Generales")
     col_gen1, col_gen2 = st.columns(2)
-    with col_gen1: fecha_reub = st.date_input("Fecha del Registro", value=fecha_hoy_local, key="f_reub")
-    with col_gen2: turno_reub = st.selectbox("Turno", ["Mañana", "Tarde", "Noche"], key="sel_turno_reub")
+    with col_gen1: fecha_reub = st.date_input("Fecha del Registro", value=fecha_hoy_local, key=f"f_reub_{r_reub}")
+    with col_gen2: turno_reub = st.selectbox("Turno", ["Mañana", "Tarde", "Noche"], key=f"sel_turno_reub_{r_reub}")
 
     st.divider()
 
-    activar_reub = st.checkbox("🔄 Registrar Reubicaciones", key="chk_reub")
+    activar_reub = st.checkbox("🔄 Registrar Reubicaciones", key=f"chk_reub_{r_reub}")
     carrs_reub = []
     num_pallets_reub = 0
 
@@ -751,13 +757,13 @@ elif modo_app == "Reubicaciones, Compactaciones y NCT's":
         st.markdown("#### 1. Reubicaciones")
         col_r1, col_r2 = st.columns(2)
         with col_r1:
-            carrs_reub = st.multiselect("Carretillero(s) Reubicaciones", carretilleros_actuales, placeholder="Selecciona uno o varios", key="multi_carr_reub")
+            carrs_reub = st.multiselect("Carretillero(s) Reubicaciones", carretilleros_actuales, placeholder="Selecciona uno o varios", key=f"multi_carr_reub_{r_reub}")
         with col_r2:
-            num_pallets_reub = st.number_input("Nº de Pallets", min_value=0, max_value=1000, value=0, key="num_p_reub")
+            num_pallets_reub = st.number_input("Nº de Pallets", min_value=0, max_value=1000, value=0, key=f"num_p_reub_{r_reub}")
 
     st.divider()
 
-    activar_comp = st.checkbox("⚙️ Registrar Compactaciones", key="chk_comp")
+    activar_comp = st.checkbox("⚙️ Registrar Compactaciones", key=f"chk_comp_{r_reub}")
     carrs_comp = []
     num_compactaciones = 0
     minutos_compact_totales = 0
@@ -766,19 +772,19 @@ elif modo_app == "Reubicaciones, Compactaciones y NCT's":
         st.markdown("#### 2. Compactaciones")
         col_c1, col_c2 = st.columns(2)
         with col_c1:
-            carrs_comp = st.multiselect("Carretillero(s) Compactaciones", carretilleros_actuales, placeholder="Selecciona uno o varios", key="multi_carr_comp")
+            carrs_comp = st.multiselect("Carretillero(s) Compactaciones", carretilleros_actuales, placeholder="Selecciona uno o varios", key=f"multi_carr_comp_{r_reub}")
         with col_c2:
-            num_compactaciones = st.number_input("Nº de Compactaciones", min_value=0, max_value=1000, value=0, key="num_comp")
+            num_compactaciones = st.number_input("Nº de Compactaciones", min_value=0, max_value=1000, value=0, key=f"num_comp_{r_reub}")
 
         st.write("**Tiempo en Operación (Compactaciones):**")
         col_tc_h, col_tc_m = st.columns(2)
-        with col_tc_h: comp_h = st.selectbox("Horas (Compact.)", lista_horas_prod, index=0, key="comp_h")
-        with col_tc_m: comp_m = st.selectbox("Minutos (Compact.)", lista_minutos_15, index=0, key="comp_m")
+        with col_tc_h: comp_h = st.selectbox("Horas (Compact.)", lista_horas_prod, index=0, key=f"comp_h_{r_reub}")
+        with col_tc_m: comp_m = st.selectbox("Minutos (Compact.)", lista_minutos_15, index=0, key=f"comp_m_{r_reub}")
         minutos_compact_totales = (comp_h * 60) + comp_m
 
     st.divider()
 
-    activar_nct = st.checkbox("📋 Registrar NCT's", key="chk_nct")
+    activar_nct = st.checkbox("📋 Registrar NCT's", key=f"chk_nct_{r_reub}")
     datos_ncts = []
 
     if activar_nct:
@@ -789,13 +795,13 @@ elif modo_app == "Reubicaciones, Compactaciones y NCT's":
             if st.session_state.num_ncts > 1: st.markdown(f"**NCT #{i + 1}**")
 
             col_n1, col_n2, col_n3 = st.columns(3)
-            with col_n1: pedido_nct = st.text_input("Nº de Pedido", placeholder="Ej: PED-1234", key=f"ped_nct_{i}")
-            with col_n2: carr_nct = st.selectbox("Carretillero", [""] + carretilleros_actuales, key=f"carr_nct_{i}")
-            with col_n3: cajas_nct = st.number_input("Nº de Cajas", min_value=0, max_value=5000, value=0, key=f"cajas_nct_{i}")
+            with col_n1: pedido_nct = st.text_input("Nº de Pedido", placeholder="Ej: PED-1234", key=f"ped_nct_{r_reub}_{i}")
+            with col_n2: carr_nct = st.selectbox("Carretillero", [""] + carretilleros_actuales, key=f"carr_nct_{r_reub}_{i}")
+            with col_n3: cajas_nct = st.number_input("Nº de Cajas", min_value=0, max_value=5000, value=0, key=f"cajas_nct_{r_reub}_{i}")
 
             col_nh, col_nm = st.columns(2)
-            with col_nh: nct_h = st.selectbox("Horas Operación (NCT)", lista_horas_prod, index=0, key=f"nct_h_{i}")
-            with col_nm: nct_m = st.selectbox("Minutos Operación (NCT)", lista_minutos_15, index=0, key=f"nct_m_{i}")
+            with col_nh: nct_h = st.selectbox("Horas Operación (NCT)", lista_horas_prod, index=0, key=f"nct_h_{r_reub}_{i}")
+            with col_nm: nct_m = st.selectbox("Minutos Operación (NCT)", lista_minutos_15, index=0, key=f"nct_m_{r_reub}_{i}")
 
             minutos_nct_totales = (nct_h * 60) + nct_m
             datos_ncts.append({
@@ -809,21 +815,21 @@ elif modo_app == "Reubicaciones, Compactaciones y NCT's":
 
         col_btn_nct1, col_btn_nct2 = st.columns([0.4, 0.6])
         with col_btn_nct1:
-            if st.button("➕ Añadir nueva NCT", key="btn_add_nct"):
+            if st.button("➕ Añadir nueva NCT", key=f"btn_add_nct_{r_reub}"):
                 st.session_state.num_ncts += 1
                 st.rerun()
         with col_btn_nct2:
             if st.session_state.num_ncts > 1:
-                if st.button("➖ Quitar última NCT", key="btn_del_nct"):
+                if st.button("➖ Quitar última NCT", key=f"btn_del_nct_{r_reub}"):
                     st.session_state.num_ncts -= 1
                     st.rerun()
 
     with st.expander("➕ ¿Necesitas añadir un carretillero nuevo a la lista?"):
         col_ex1, col_ex2 = st.columns([0.75, 0.25])
-        with col_ex1: nuevo_carr_general = st.text_input("Nombre del carretillero", placeholder="Ej: F. Gómez", key="input_nuevo_carr_gen").strip()
+        with col_ex1: nuevo_carr_general = st.text_input("Nombre del carretillero", placeholder="Ej: F. Gómez", key=f"input_nuevo_carr_gen_{r_reub}").strip()
         with col_ex2:
             st.write("")
-            btn_add_gen = st.button("Añadir", key="btn_guardar_nuevo_gen")
+            btn_add_gen = st.button("Añadir", key=f"btn_guardar_nuevo_gen_{r_reub}")
         if btn_add_gen and nuevo_carr_general:
             if nuevo_carr_general not in st.session_state.carretilleros_extra:
                 st.session_state.carretilleros_extra.append(nuevo_carr_general)
@@ -831,12 +837,13 @@ elif modo_app == "Reubicaciones, Compactaciones y NCT's":
                 st.rerun()
 
     st.divider()
-    submitted_reub = st.button("Guardar Registro (Reub, Comp y NCT's)")
+    submitted_reub = st.button("Guardar Registro (Reub, Comp y NCT's)", disabled=st.session_state.guardando_registro, key=f"btn_sub_reub_{r_reub}")
 
     if submitted_reub:
         if not activar_reub and not activar_comp and not activar_nct:
             st.warning("⚠️ Marca al menos uno de los tres apartados antes de guardar.")
         else:
+            st.session_state.guardando_registro = True
             try:
                 str_carrs_reub = ", ".join(carrs_reub) if activar_reub else ""
                 str_carrs_comp = ", ".join(carrs_comp) if activar_comp else ""
@@ -868,32 +875,25 @@ elif modo_app == "Reubicaciones, Compactaciones y NCT's":
                                 extra_nct["carretillero"], extra_nct["pedido"], extra_nct["cajas"], extra_nct["tiempo"]
                             ])
 
-                response = requests.post(WEB_APP_URL, json={"action": "update_reub", "rows": filas_a_enviar})
+                response = post_apps_script({"action": "update_reub", "rows": filas_a_enviar})
                 if response.status_code == 200:
                     st.success("✅ ¡Registro guardado correctamente en Google Sheets!")
                     st.balloons()
 
-                    claves_limpiar = [
-                        "f_reub", "sel_turno_reub", "chk_reub", "multi_carr_reub", "num_p_reub",
-                        "chk_comp", "multi_carr_comp", "num_comp", "comp_h", "comp_m", "chk_nct",
-                        "input_nuevo_carr_gen"
-                    ]
-                    max_ncts = max(st.session_state.get("num_ncts", 1), 20)
-                    for i in range(max_ncts):
-                        claves_limpiar.extend([f"ped_nct_{i}", f"carr_nct_{i}", f"cajas_nct_{i}", f"nct_h_{i}", f"nct_m_{i}"])
                     st.session_state.num_ncts = 1
-
-                    for c in claves_limpiar:
-                        if c in st.session_state: del st.session_state[c]
+                    st.session_state.reset_counter_reub += 1
 
                     st.session_state.df_reub = cargar_registros_reub()
                     st.session_state.scroll_top = True
+                    st.session_state.guardando_registro = False
                     st.query_params["recarga"] = str(time.time())
                     time.sleep(0.5)
                     st.rerun()
                 else:
+                    st.session_state.guardando_registro = False
                     st.error(f"❌ Error al conectar con Google Sheets: {response.text}")
             except Exception as e:
+                st.session_state.guardando_registro = False
                 st.error(f"❌ Error al procesar: {e}")
 
     st.divider()
@@ -908,6 +908,8 @@ elif modo_app == "Reubicaciones, Compactaciones y NCT's":
 # SECCIÓN 5: PREPARACIÓN CARGAS
 # ==============================================================================
 elif modo_app == "Preparación Cargas":
+    r_prep = st.session_state.reset_counter_prep
+
     if icono_cargas_base64:
         st.markdown(f"<h3 style='display: flex; align-items: center;'><img src='data:image/png;base64,{icono_cargas_base64}' class='seccion-icono'> Preparación Cargas</h3>", unsafe_allow_html=True)
     else:
@@ -917,12 +919,12 @@ elif modo_app == "Preparación Cargas":
 
     st.markdown("#### Datos Generales")
     col_g1, col_g2 = st.columns(2)
-    with col_g1: fecha_prep = st.date_input("Fecha del Registro", value=fecha_hoy_local, key="f_prep_cargas")
-    with col_g2: turno_prep = st.selectbox("Turno", ["Mañana", "Tarde", "Noche"], key="turno_prep_cargas")
+    with col_g1: fecha_prep = st.date_input("Fecha del Registro", value=fecha_hoy_local, key=f"f_prep_cargas_{r_prep}")
+    with col_g2: turno_prep = st.selectbox("Turno", ["Mañana", "Tarde", "Noche"], key=f"turno_prep_cargas_{r_prep}")
 
     st.divider()
 
-    activar_prep_cli = st.checkbox("📦 Registrar Preparación Cargas Cliente", key="chk_prep_cli")
+    activar_prep_cli = st.checkbox("📦 Registrar Preparación Cargas Cliente", key=f"chk_prep_cli_{r_prep}")
     carrs_cli_prep = []
     tiempo_prep_cli_totales = 0
     num_p_cli_prep = 0
@@ -930,75 +932,76 @@ elif modo_app == "Preparación Cargas":
 
     if activar_prep_cli:
         st.markdown("#### 1. Preparación Cargas Cliente")
-        carrs_cli_prep = st.multiselect("Carretillero(s) - Cargas Cliente", carretilleros_actuales, placeholder="Selecciona uno o varios", key="multi_carr_prep_cli")
+        carrs_cli_prep = st.multiselect("Carretillero(s) - Cargas Cliente", carretilleros_actuales, placeholder="Selecciona uno o varios", key=f"multi_carr_prep_cli_{r_prep}")
 
         col_tc_h, col_tc_m = st.columns(2)
-        with col_tc_h: h_prep_cli = st.selectbox("Horas en Operación (Cargas Cliente)", lista_horas_prod, index=0, key="h_prep_cli")
-        with col_tc_m: m_prep_cli = st.selectbox("Minutos en Operación (Cargas Cliente)", lista_minutos_15, index=0, key="m_prep_cli")
+        with col_tc_h: h_prep_cli = st.selectbox("Horas en Operación (Cargas Cliente)", lista_horas_prod, index=0, key=f"h_prep_cli_{r_prep}")
+        with col_tc_m: m_prep_cli = st.selectbox("Minutos en Operación (Cargas Cliente)", lista_minutos_15, index=0, key=f"m_prep_cli_{r_prep}")
         tiempo_prep_cli_totales = (h_prep_cli * 60) + m_prep_cli
 
-        num_p_cli_prep = st.number_input("Nº de Pallets (Cargas Cliente)", min_value=0, max_value=500, value=0, key="num_p_prep_cli_val")
+        num_p_cli_prep = st.number_input("Nº de Pallets (Cargas Cliente)", min_value=0, max_value=500, value=0, key=f"num_p_prep_cli_val_{r_prep}")
 
-        reenfardar = st.selectbox("¿Se reenfardan/reetiquetan pallets?", ["No", "Sí"], key="sel_reenfardar")
+        reenfardar = st.selectbox("¿Se reenfardan/reetiquetan pallets?", ["No", "Sí"], key=f"sel_reenfardar_{r_prep}")
         if reenfardar == "Sí":
-            num_p_reenf = st.number_input("Nº de pallets reenfardados/reetiquetados", min_value=1, max_value=500, value=1, key="num_p_reenf_val")
+            num_p_reenf = st.number_input("Nº de pallets reenfardados/reetiquetados", min_value=1, max_value=500, value=1, key=f"num_p_reenf_val_{r_prep}")
 
     st.divider()
 
-    activar_prep_mail = st.checkbox("✉️ Registrar Preparación Mailing", key="chk_prep_mail")
+    activar_prep_mail = st.checkbox("✉️ Registrar Preparación Mailing", key=f"chk_prep_mail_{r_prep}")
     carrs_mail_prep = []
     tiempo_prep_mail_totales = 0
     num_p_mail_prep = 0
 
     if activar_prep_mail:
         st.markdown("#### 2. Preparación Mailing")
-        carrs_mail_prep = st.multiselect("Carretillero(s) - Mailing", carretilleros_actuales, placeholder="Selecciona uno o varios", key="multi_carr_prep_mail")
+        carrs_mail_prep = st.multiselect("Carretillero(s) - Mailing", carretilleros_actuales, placeholder="Selecciona uno o varios", key=f"multi_carr_prep_mail_{r_prep}")
 
         col_tm_h, col_tm_m = st.columns(2)
-        with col_tm_h: h_prep_mail = st.selectbox("Horas en Operación (Mailing)", lista_horas_prod, index=0, key="h_prep_mail")
-        with col_tm_m: m_prep_mail = st.selectbox("Minutos en Operación (Mailing)", lista_minutos_15, index=0, key="m_prep_mail")
+        with col_tm_h: h_prep_mail = st.selectbox("Horas en Operación (Mailing)", lista_horas_prod, index=0, key=f"h_prep_mail_{r_prep}")
+        with col_tm_m: m_prep_mail = st.selectbox("Minutos en Operación (Mailing)", lista_minutos_15, index=0, key=f"m_prep_mail_{r_prep}")
         tiempo_prep_mail_totales = (h_prep_mail * 60) + m_prep_mail
 
-        num_p_mail_prep = st.number_input("Nº de Pallets (Mailing)", min_value=0, max_value=500, value=0, key="num_p_prep_mail_val")
+        num_p_mail_prep = st.number_input("Nº de Pallets (Mailing)", min_value=0, max_value=500, value=0, key=f"num_p_prep_mail_val_{r_prep}")
 
     st.divider()
 
-    activar_prep_persan = st.checkbox("🏭 Registrar Preparación Persán", key="chk_prep_persan")
+    activar_prep_persan = st.checkbox("🏭 Registrar Preparación Persán", key=f"chk_prep_persan_{r_prep}")
     carrs_persan_prep = []
     tiempo_prep_persan_totales = 0
     num_p_persan_prep = 0
 
     if activar_prep_persan:
         st.markdown("#### 3. Preparación Persán")
-        carrs_persan_prep = st.multiselect("Carretillero(s) - Persán", carretilleros_actuales, placeholder="Selecciona uno o varios", key="multi_carr_prep_persan")
+        carrs_persan_prep = st.multiselect("Carretillero(s) - Persán", carretilleros_actuales, placeholder="Selecciona uno o varios", key=f"multi_carr_prep_persan_{r_prep}")
 
         col_tp_h, col_tp_m = st.columns(2)
-        with col_tp_h: h_prep_persan = st.selectbox("Horas en Operación (Persán)", lista_horas_prod, index=0, key="h_prep_persan")
-        with col_tp_m: m_prep_persan = st.selectbox("Minutos en Operación (Persán)", lista_minutos_15, index=0, key="m_prep_persan")
+        with col_tp_h: h_prep_persan = st.selectbox("Horas en Operación (Persán)", lista_horas_prod, index=0, key=f"h_prep_persan_{r_prep}")
+        with col_tp_m: m_prep_persan = st.selectbox("Minutos en Operación (Persán)", lista_minutos_15, index=0, key=f"m_prep_persan_{r_prep}")
         tiempo_prep_persan_totales = (h_prep_persan * 60) + m_prep_persan
 
-        num_p_persan_prep = st.number_input("Nº de Pallets (Persán)", min_value=0, max_value=500, value=0, key="num_p_prep_persan_val")
+        num_p_persan_prep = st.number_input("Nº de Pallets (Persán)", min_value=0, max_value=500, value=0, key=f"num_p_prep_persan_val_{r_prep}")
 
     st.divider()
 
     with st.expander("➕ ¿Necesitas añadir un carretillero nuevo a la lista?"):
         col_ex1, col_ex2 = st.columns([0.75, 0.25])
-        with col_ex1: nuevo_carr_gen = st.text_input("Nombre del carretillero", placeholder="Ej: F. Gómez", key="inp_carr_prep_gen").strip()
+        with col_ex1: nuevo_carr_gen = st.text_input("Nombre del carretillero", placeholder="Ej: F. Gómez", key=f"inp_carr_prep_gen_{r_prep}").strip()
         with col_ex2:
             st.write("")
-            btn_add_gen = st.button("Añadir", key="btn_add_prep_gen")
+            btn_add_gen = st.button("Añadir", key=f"btn_add_prep_gen_{r_prep}")
         if btn_add_gen and nuevo_carr_gen:
             if nuevo_carr_gen not in st.session_state.carretilleros_extra:
                 st.session_state.carretilleros_extra.append(nuevo_carr_gen)
                 st.success(f"¡'{nuevo_carr_gen}' añadido a los desplegables!")
                 st.rerun()
 
-    submitted_prep_cargas = st.button("Guardar Registro de Preparación de Cargas")
+    submitted_prep_cargas = st.button("Guardar Registro de Preparación de Cargas", disabled=st.session_state.guardando_registro, key=f"btn_sub_prep_{r_prep}")
 
     if submitted_prep_cargas:
         if not activar_prep_cli and not activar_prep_mail and not activar_prep_persan:
             st.warning("⚠️ Marca al menos uno de los tres apartados antes de guardar.")
         else:
+            st.session_state.guardando_registro = True
             try:
                 fila_prep = [[
                     fecha_prep.strftime("%Y-%m-%d"),
@@ -1015,29 +1018,24 @@ elif modo_app == "Preparación Cargas":
                     int(tiempo_prep_persan_totales) if activar_prep_persan else ""
                 ]]
 
-                response = requests.post(WEB_APP_URL, json={"action": "update_prep_cargas", "rows": fila_prep})
+                response = post_apps_script({"action": "update_prep_cargas", "rows": fila_prep})
                 if response.status_code == 200:
                     st.success("✅ ¡Registro de Preparación de Cargas guardado correctamente!")
                     st.balloons()
 
-                    claves_limpiar = [
-                        "f_prep_cargas", "turno_prep_cargas",
-                        "chk_prep_cli", "multi_carr_prep_cli", "h_prep_cli", "m_prep_cli", "num_p_prep_cli_val", "sel_reenfardar", "num_p_reenf_val",
-                        "chk_prep_mail", "multi_carr_prep_mail", "h_prep_mail", "m_prep_mail", "num_p_prep_mail_val",
-                        "chk_prep_persan", "multi_carr_prep_persan", "h_prep_persan", "m_prep_persan", "num_p_prep_persan_val",
-                        "inp_carr_prep_gen"
-                    ]
-                    for c in claves_limpiar:
-                        if c in st.session_state: del st.session_state[c]
+                    st.session_state.reset_counter_prep += 1
 
                     st.session_state.df_prep_cargas = cargar_registros_prep_cargas()
                     st.session_state.scroll_top = True
+                    st.session_state.guardando_registro = False
                     st.query_params["recarga"] = str(time.time())
                     time.sleep(0.5)
                     st.rerun()
                 else:
+                    st.session_state.guardando_registro = False
                     st.error(f"❌ Error al conectar con Google Sheets: {response.text}")
             except Exception as e:
+                st.session_state.guardando_registro = False
                 st.error(f"❌ Error al procesar: {e}")
 
     st.divider()
@@ -1062,14 +1060,14 @@ elif modo_app == "Archivos del Turno":
     st.markdown("#### Datos Generales")
     col_t1, col_t2 = st.columns(2)
     with col_t1:
-        fecha_arch = st.date_input("Fecha del Registro", value=fecha_hoy_local, key="f_archivos_turno")
+        fecha_arch = st.date_input("Fecha del Registro", value=fecha_hoy_local, key=f"f_archivos_turno_{reset_idx}")
     with col_t2:
-        turno_arch = st.selectbox("Turno", ["Mañana", "Tarde", "Noche"], key="turno_archivos_turno")
+        turno_arch = st.selectbox("Turno", ["Mañana", "Tarde", "Noche"], key=f"turno_archivos_turno_{reset_idx}")
 
     st.divider()
 
     # --- SUBAPARTADO 1: SUBIR EXCEL REUBICACIONES ---
-    activar_subir_reub = st.checkbox("📊 Subir Excel Reubicaciones", key="chk_subir_reub")
+    activar_subir_reub = st.checkbox("📊 Subir Excel Reubicaciones", key=f"chk_subir_reub_{reset_idx}")
     archivo_reub_subido = None
     if activar_subir_reub:
         st.markdown("#### 1. Excel de Reubicaciones")
@@ -1082,7 +1080,7 @@ elif modo_app == "Archivos del Turno":
     st.divider()
 
     # --- SUBAPARTADO 2: SUBIR ARCHIVO COMPACTACIÓN/NCT'S ---
-    activar_subir_comp = st.checkbox("📸 Subir Archivo Compactación/NCT's", key="chk_subir_comp")
+    activar_subir_comp = st.checkbox("📸 Subir Archivo Compactación/NCT's", key=f"chk_subir_comp_{reset_idx}")
     archivo_comp_subido = None
     if activar_subir_comp:
         st.markdown("#### 2. Foto Compactación / NCT's")
@@ -1093,7 +1091,7 @@ elif modo_app == "Archivos del Turno":
         )
 
     st.divider()
-    submitted_archivos = st.button("Guardar Archivos del Turno")
+    submitted_archivos = st.button("Guardar Archivos del Turno", disabled=st.session_state.guardando_registro, key=f"btn_sub_arch_{reset_idx}")
 
     if submitted_archivos:
         if not activar_subir_reub and not activar_subir_comp:
@@ -1103,6 +1101,7 @@ elif modo_app == "Archivos del Turno":
         elif activar_subir_comp and archivo_comp_subido is None:
             st.error("Has marcado 'Subir Archivo Compactación/NCT's', pero no has adjuntado ninguna foto.")
         else:
+            st.session_state.guardando_registro = True
             try:
                 with st.spinner("Subiendo archivos a Google Drive y registrando enlaces..."):
                     payload_archivos = {
@@ -1129,33 +1128,29 @@ elif modo_app == "Archivos del Turno":
                             "data": base64.b64encode(bytes_comp).decode("utf-8")
                         }
 
-                    response = requests.post(WEB_APP_URL, json=payload_archivos)
+                    response = post_apps_script(payload_archivos, timeout_seg=40)
                     if response.status_code == 200:
                         res_json = response.json()
                         if res_json.get("status") == "success":
                             st.success("✅ ¡Archivos subidos a Google Drive y enlaces registrados en 'Archivos Turno'!")
                             st.balloons()
 
-                            claves_arch = [
-                                "f_archivos_turno", "turno_archivos_turno",
-                                "chk_subir_reub", f"uploader_excel_reub_{reset_idx}",
-                                "chk_subir_comp", f"uploader_foto_comp_{reset_idx}"
-                            ]
-                            for c in claves_arch:
-                                if c in st.session_state:
-                                    del st.session_state[c]
                             st.session_state.reset_counter_archivos += 1
 
                             st.session_state.df_archivos_turno = cargar_registros_archivos_turno()
                             st.session_state.scroll_top = True
+                            st.session_state.guardando_registro = False
                             st.query_params["recarga"] = str(time.time())
                             time.sleep(0.5)
                             st.rerun()
                         else:
+                            st.session_state.guardando_registro = False
                             st.error(f"❌ Error en Apps Script: {res_json.get('message')}")
                     else:
+                        st.session_state.guardando_registro = False
                         st.error(f"❌ Error de conexión con Google Sheets: {response.text}")
             except Exception as e:
+                st.session_state.guardando_registro = False
                 st.error(f"❌ Error al procesar los archivos: {e}")
 
     st.divider()
