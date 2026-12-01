@@ -506,11 +506,15 @@ if modo_app == "Control Lanzaderas":
                 errores_lanz.append("No se ha rellenado el Nº de Albarán de Descarga.")
             if int(pallets_descarga) <= 0:
                 errores_lanz.append("El número de pallets descargados debe ser mayor que 0.")
+            if t_lleg_d == t_ini_d == t_fin_d:
+                errores_lanz.append("En Descarga, la Hora de Llegada, Hora de Inicio y Hora de Fin no pueden ser iguales.")
         if activar_carga:
             if not albaran_carga.strip():
                 errores_lanz.append("No se ha rellenado el Nº de Albarán / número de lanzadera de Carga.")
             if int(pallets_carga) <= 0:
                 errores_lanz.append("El número de pallets cargados debe ser mayor que 0.")
+            if t_lleg_c == t_ini_c == t_fin_c:
+                errores_lanz.append("En Carga, la Hora de Llegada, Hora de Inicio y Hora de Fin no pueden ser iguales.")
 
         if errores_lanz:
             for err in errores_lanz:
@@ -662,6 +666,7 @@ elif modo_app == "Cargas de Cliente":
 
     if submitted_cli:
         str_carrs_cli = ", ".join(carretilleros_cli_sel).strip()
+        t_picada, t_comienzo, t_fin = (ph_h * 60) + ph_m, (ci_h * 60) + ci_m, (cf_h * 60) + cf_m
         errores_cli = []
         if not transporte.strip():
             errores_cli.append("No se ha rellenado el Número de Transporte.")
@@ -671,6 +676,8 @@ elif modo_app == "Cargas de Cliente":
             errores_cli.append("El número de pallets debe ser mayor que 0.")
         if not opcion_etiquetas:
             errores_cli.append("No se ha indicado si lleva etiquetas.")
+        if t_picada == t_comienzo == t_fin:
+            errores_cli.append("La Hora de Picada, Hora de Comienzo y Hora de Fin no pueden ser iguales.")
 
         if errores_cli:
             for err in errores_cli:
@@ -678,7 +685,6 @@ elif modo_app == "Cargas de Cliente":
         else:
             st.session_state.guardando_registro = True
             try:
-                t_picada, t_comienzo, t_fin = (ph_h * 60) + ph_m, (ci_h * 60) + ci_m, (cf_h * 60) + cf_m
                 fila_cliente = [[
                     fecha_cliente.strftime("%Y-%m-%d"), transporte.strip().upper(),
                     f"{ph_h:02d}:{ph_m:02d}", f"{ci_h:02d}:{ci_m:02d}", f"{cf_h:02d}:{cf_m:02d}",
@@ -949,7 +955,6 @@ elif modo_app == "Reubicaciones, Compactaciones y NCT's":
         if not activar_reub and not activar_comp and not activar_nct:
             st.warning("⚠️ Marca al menos uno de los tres apartados antes de guardar.")
         else:
-            # Determinar qué apartados marcados tienen datos reales (no vacíos ni a 0)
             reub_tiene_datos = activar_reub and (bool(carrs_reub) or int(num_pallets_reub) > 0)
             comp_tiene_datos = activar_comp and (bool(carrs_comp) or int(num_compactaciones) > 0 or minutos_compact_totales > 0)
 
