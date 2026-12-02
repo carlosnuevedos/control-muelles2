@@ -268,6 +268,12 @@ def calcular_turno(hora, minuto):
     elif 840 <= total_minutos <= 1315: return "Tarde"
     else: return "Noche"
 
+def _min_operativos_abs(hora, minuto):
+    mins = (int(hora) * 60) + int(minuto)
+    if mins < 6 * 60:
+        mins += 24 * 60
+    return mins
+
 def heredar_hora(valor_origen, claves_destino, clave_memoria):
     anterior = st.session_state.get(clave_memoria)
     if anterior != valor_origen:
@@ -817,6 +823,15 @@ if modo_app == "Control Lanzaderas":
             errores_lanz.append("No se ha rellenado ni seleccionado la matrícula del vehículo.")
         if not activar_descarga and not activar_carga:
             errores_lanz.append("No se ha marcado Descarga ni Carga.")
+
+        t_lleg_d_abs = _min_operativos_abs(d_llegada_h, d_llegada_m)
+        t_ini_d_abs = _min_operativos_abs(d_inicio_h, d_inicio_m)
+        t_fin_d_abs = _min_operativos_abs(d_fin_h, d_fin_m)
+
+        t_lleg_c_abs = _min_operativos_abs(c_llegada_h, c_llegada_m)
+        t_ini_c_abs = _min_operativos_abs(c_inicio_h, c_inicio_m)
+        t_fin_c_abs = _min_operativos_abs(c_fin_h, c_fin_m)
+
         if activar_descarga:
             if not albaran_descarga.strip():
                 errores_lanz.append("No se ha rellenado el Nº de Albarán de Descarga.")
@@ -824,6 +839,12 @@ if modo_app == "Control Lanzaderas":
                 errores_lanz.append("El número de pallets descargados debe ser mayor que 0.")
             if t_lleg_d == t_ini_d == t_fin_d:
                 errores_lanz.append("En Descarga, la Hora de Llegada, Hora de Inicio y Hora de Fin no pueden ser iguales.")
+            else:
+                if t_ini_d_abs < t_lleg_d_abs:
+                    errores_lanz.append("En Descarga, la Hora de Inicio no puede ser anterior a la Hora de Llegada.")
+                if t_fin_d_abs < t_ini_d_abs:
+                    errores_lanz.append("En Descarga, la Hora de Fin no puede ser anterior a la Hora de Inicio.")
+
         if activar_carga:
             if not albaran_carga.strip():
                 errores_lanz.append("No se ha rellenado el Nº de Albarán / número de lanzadera de Carga.")
@@ -831,6 +852,15 @@ if modo_app == "Control Lanzaderas":
                 errores_lanz.append("El número de pallets cargados debe ser mayor que 0.")
             if t_lleg_c == t_ini_c == t_fin_c:
                 errores_lanz.append("En Carga, la Hora de Llegada, Hora de Inicio y Hora de Fin no pueden ser iguales.")
+            else:
+                if activar_descarga:
+                    if t_ini_c_abs < t_fin_d_abs:
+                        errores_lanz.append("En Carga, la Hora de Inicio no puede ser anterior a la Hora de Fin de Descarga.")
+                else:
+                    if t_ini_c_abs < t_lleg_c_abs:
+                        errores_lanz.append("En Carga, la Hora de Inicio no puede ser anterior a la Hora de Llegada.")
+                if t_fin_c_abs < t_ini_c_abs:
+                    errores_lanz.append("En Carga, la Hora de Fin no puede ser anterior a la Hora de Inicio.")
 
         if errores_lanz:
             for err in errores_lanz:
@@ -987,6 +1017,10 @@ elif modo_app == "Cargas de Cliente":
     if submitted_cli:
         str_carrs_cli = ", ".join(carretilleros_cli_sel).strip()
         t_picada, t_comienzo, t_fin = (ph_h * 60) + ph_m, (ci_h * 60) + ci_m, (cf_h * 60) + cf_m
+        t_picada_abs = _min_operativos_abs(ph_h, ph_m)
+        t_comienzo_abs = _min_operativos_abs(ci_h, ci_m)
+        t_fin_abs = _min_operativos_abs(cf_h, cf_m)
+
         errores_cli = []
         if not transporte.strip():
             errores_cli.append("No se ha rellenado el Número de Transporte.")
@@ -998,6 +1032,11 @@ elif modo_app == "Cargas de Cliente":
             errores_cli.append("No se ha indicado si lleva etiquetas.")
         if t_picada == t_comienzo == t_fin:
             errores_cli.append("La Hora de Picada, Hora de Comienzo y Hora de Fin no pueden ser iguales.")
+        else:
+            if t_comienzo_abs < t_picada_abs:
+                errores_cli.append("La Hora de Comienzo no puede ser anterior a la Hora de Picada.")
+            if t_fin_abs < t_comienzo_abs:
+                errores_cli.append("La Hora de Fin no puede ser anterior a la Hora de Comienzo.")
 
         if errores_cli:
             for err in errores_cli:
