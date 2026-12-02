@@ -557,41 +557,62 @@ def calcular_matriz_mensual_horas(
     return df_res
 
 # --- NAVEGACIÓN PRINCIPAL ---
+SECCIONES_OPERATIVAS = [
+    "Control Lanzaderas",
+    "Cargas de Cliente",
+    "Producción",
+    "Reubicaciones, Compactaciones y NCT's",
+    "Preparación Cargas",
+    "Archivos del Turno"
+]
+
+if "modo_app" not in st.session_state:
+    st.session_state.modo_app = SECCIONES_OPERATIVAS[0]
+if "prev_operativa" not in st.session_state:
+    st.session_state.prev_operativa = st.session_state.modo_app if st.session_state.modo_app in SECCIONES_OPERATIVAS else SECCIONES_OPERATIVAS[0]
+if "privada_select_version" not in st.session_state:
+    st.session_state.privada_select_version = 0
+
 st.sidebar.title("Navegación")
-seccion_operativa = st.sidebar.radio(
+idx_op = SECCIONES_OPERATIVAS.index(st.session_state.prev_operativa) if st.session_state.prev_operativa in SECCIONES_OPERATIVAS else 0
+seccion_op_elegida = st.sidebar.radio(
     "Selecciona el apartado:",
-    [
-        "Control Lanzaderas",
-        "Cargas de Cliente",
-        "Producción",
-        "Reubicaciones, Compactaciones y NCT's",
-        "Preparación Cargas",
-        "Archivos del Turno"
-    ],
-    key="nav_operativa"
+    SECCIONES_OPERATIVAS,
+    index=idx_op,
+    key="nav_operativa_radio"
 )
 
-st.sidebar.divider()
-st.sidebar.markdown("<p style='font-size: 12px; font-weight: 700; color: #666666; margin-bottom: 4px;'>ÁREA PRIVADA</p>", unsafe_allow_html=True)
-seccion_privada = st.sidebar.radio(
-    "Acceso restringido:",
-    ["Ninguna", "Registro de Horas"],
-    label_visibility="collapsed",
-    key="nav_privada"
-)
-
-if "ultima_vista_activa" not in st.session_state:
-    st.session_state.ultima_vista_activa = seccion_operativa
-
-vista_actual = "Registro de Horas" if seccion_privada == "Registro de Horas" else seccion_operativa
-
-if vista_actual != st.session_state.ultima_vista_activa:
-    if st.session_state.ultima_vista_activa == "Registro de Horas":
+if seccion_op_elegida != st.session_state.prev_operativa:
+    st.session_state.prev_operativa = seccion_op_elegida
+    if st.session_state.modo_app == "Registro de Horas":
         st.session_state.acceso_horas_ok = False
         st.session_state.expira_horas_en = None
-    st.session_state.ultima_vista_activa = vista_actual
+    st.session_state.modo_app = seccion_op_elegida
+    st.session_state.privada_select_version += 1
+    st.rerun()
 
-modo_app = vista_actual
+st.sidebar.divider()
+st.sidebar.markdown("<p style='font-size: 13px; font-weight: 700; color: #555555; margin-bottom: 4px;'>Área privada</p>", unsafe_allow_html=True)
+
+clave_priv_select = f"nav_privada_select_{st.session_state.privada_select_version}"
+priv_elegida = st.sidebar.selectbox(
+    "Área privada",
+    ["— Seleccionar —", "Registro de Horas"],
+    index=1 if st.session_state.modo_app == "Registro de Horas" else 0,
+    label_visibility="collapsed",
+    key=clave_priv_select
+)
+
+if priv_elegida == "Registro de Horas" and st.session_state.modo_app != "Registro de Horas":
+    st.session_state.modo_app = "Registro de Horas"
+    st.rerun()
+elif priv_elegida == "— Seleccionar —" and st.session_state.modo_app == "Registro de Horas":
+    st.session_state.acceso_horas_ok = False
+    st.session_state.expira_horas_en = None
+    st.session_state.modo_app = st.session_state.prev_operativa
+    st.rerun()
+
+modo_app = st.session_state.modo_app
 
 
 # ==============================================================================
