@@ -1,85 +1,114 @@
-# 🚛 Registro de Actividad - Azentis Persán La Red
+# Registro de Actividad — Azentis Persán La Red
 
-Aplicación web desarrollada en **Streamlit (Python)** y conectada a **Google Sheets** mediante **Google Apps Script**, diseñada para optimizar y agilizar el registro diario de operaciones logísticas en el centro de trabajo de Azentis Persán La Red.
-
----
-
-## 🚀 Características Principales
-
-La aplicación cuenta con un diseño corporativo adaptado y se divide en **5 módulos operativos principales**:
-
-1. **Control Lanzaderas:** 
-   - Gestión y control de entradas/salidas de vehículos.
-   - Registro independiente o combinado de **Descargas** y **Cargas** con cálculo automático de tiempos de espera, operación y totales.
-   - Autogeneración de referencias de albarán (formato `P/M-DDMMYY-X`).
-   - Control de matrículas existentes y selección dinámica de carretilleros.
-
-2. **Cargas de Cliente:**
-   - Registro de salidas de transporte de cliente.
-   - Control de horarios (picada, comienzo, fin), cálculo de tiempos de operación/espera, pallets, etiquetas y turnos automáticos.
-
-3. **Producción:**
-   - Registro de actividad de producción por carretillero.
-   - Control de pallets de **Maquilado** y **Chequeo** junto con sus tiempos empleados respectivos.
-
-4. **Reubicaciones, Compactaciones y NCT's:**
-   - Sección modular controlada por checkboxes independientes.
-   - Registro simultáneo de reubicaciones de pallets, compactaciones de stock (con control de tiempos) y gestión dinámica de múltiples **NCT's** (pedidos, carretillero, cajas y tiempos).
-
-5. **Preparación Cargas:**
-   - Registro segmentado en Cargas de Cliente, Mailing y Persán.
-   - Control de pallets preparados, operarios implicados, tiempos de operación y control opcional de reenfardados/reetiquetados.
+Aplicación web desarrollada en **Streamlit** para el registro operativo diario de almacén y muelles conectado a **Google Sheets** y **Google Drive** mediante **Google Apps Script**, junto con una matriz privada de **Registro de Horas** en horas decimales por actividad y carretillero.
 
 ---
 
-## 🛠️ Tecnologías Utilizadas
+## 1. Arquitectura y Flujo General del Sistema
 
-- **Frontend / Interfaz:** [Streamlit](https://streamlit.io/) (Python) con estilos CSS personalizados y diseño adaptativo.
-- **Backend / Persistencia:** [Google Sheets API](https://workspace.google.com/intl/es/products/sheets/) gestionada a través de un Web App en **Google Apps Script** para lectura y escritura masiva ultrarrápida.
-- **Procesamiento de Datos:** Pandas y Python estándar para el manejo de estructuras y fechas.
-- **Gestión de Estado:** `st.session_state` optimizado para limpieza automática de formularios, desplazamiento automático al inicio (scroll-top) tras cada guardado y gestión dinámica de carretilleros.
+El sistema sigue un flujo de tres capas para capturar datos en el turno, persistirlos de forma centralizada y consultar horas consolidadas:
+
+1. **Interfaz operativa (Streamlit — `app.py`)**: Formularios por sección, validaciones previas al envío, herencia de horas, gestión de listas de carretilleros y matrículas, caché de lectura (`@st.cache_data`) y control de estado con `st.session_state`.
+2. **Backend de integración (Google Apps Script Web App)**: Recibe peticiones `POST` en JSON (`action`, `rows`, archivos codificados en Base64, etc.), lee las hojas correspondientes y escribe nuevos registros o enlaces de archivos.
+3. **Almacenamiento (Google Sheets y Google Drive)**: Hojas dedicadas por actividad y carpeta/enlaces en Drive para archivos de turno.
 
 ---
 
-## ⚙️ Estructura del Proyecto
+## 2. Secciones Operativas de la Aplicación
 
-```text
-control-muelles-lared/
-│
-├── app.py                     # Código principal de la aplicación Streamlit
-├── Código.gs                  # Script backend alojado en Google Apps Script (Web App)
-├── requirements.txt           # Dependencias de Python (streamlit, pandas, requests, pillow)
-├── AZENTIS-SIN-FONDO.png      # Logotipo corporativo principal
-├── Lanzadera.png              # Icono para módulo de Lanzaderas
-├── Clientes.png               # Icono para módulo de Cargas de Cliente
-├── Pallet.png                 # Icono para módulo de Producción
-├── Carretilla.png             # Icono para módulo de Reubicaciones y NCTs
-└── Cargas.png                 # Icono para módulo de Preparación de Cargas
-📦 Instalación y Configuración Local
-Clonar el repositorio:
+La barra lateral presenta en su bloque principal las seis secciones operativas:
 
-Bash
-git clone [https://github.com/tu-usuario/control-muelles-lared.git](https://github.com/tu-usuario/control-muelles-lared.git)
-cd control-muelles-lared
-Instalar las dependencias de Python:
+### 2.1. Control Lanzaderas
+* **Datos generales**: Fecha del registro, selección múltiple de carretilleros (con opción de añadir nuevos en sesión) y matrícula del vehículo (seleccionable de registros previos o escrita manualmente).
+* **Descarga**: Casilla opcional para registrar **Nº de Albarán**, pallets descargados (`33`, `26` u otra cantidad) y horas/minutos de **Llegada**, **Inicio** y **Fin** (con herencia de hora para facilitar la entrada rápida).
+* **Carga**: Casilla opcional para registrar referencia de lanzadera (`P` o `M` con numeración automática diaria según prefijo y fecha `DDMMAA-N`, o `Albarán Personalizado`), pallets cargados y tiempos de llegada, inicio y fin. Si se marca descarga, la llegada de carga toma automáticamente la hora de fin de la descarga.
+* **Turno e incidencias**: Cálculo automático del turno (`Mañana`, `Tarde`, `Noche`) a partir de la hora y minuto de inicio, campo de incidencias y envío mediante `action: "update"`.
 
-Bash
-pip install -r requirements.txt
-Configurar las credenciales y URLs:
+### 2.2. Cargas de Cliente
+* **Datos generales**: Fecha del registro, **Número de Transporte**, selección múltiple de carretilleros (con alta en sesión) y número de pallets (`33`, `24`, `21`, `26`, `50` u otra cantidad).
+* **Horarios y control**: Selección de **Hora Picada**, **Hora Comienzo** y **Hora Fin**, indicador obligatorio de **¿Lleva etiquetas?** (`Sí` / `No`), incidencias y envío mediante `action: "update_cliente"`.
 
-Asegúrate de tener los recursos gráficos (iconos y logo) en el directorio raíz del proyecto.
+### 2.3. Producción
+* **Datos generales**: Fecha del registro, carretillero y turno (`Mañana`, `Tarde`, `Noche`).
+* **Pallets y tiempos**: Cantidades de **Pallets Maquilado** y **Pallets Chequeo**, junto con **Tiempo Maquilado** y **Tiempo Chequeo** (horas y minutos convertidos a minutos totales).
+* **Validaciones y envío**: Impide guardar si todos los valores están a cero o si se indican pallets sin tiempo asociado; envía mediante `action: "update_produccion"`.
 
-Verifica que la constante WEB_APP_URL en app.py apunta correctamente a tu despliegue activo de Google Apps Script.
+### 2.4. Reubicaciones, Compactaciones y NCT's
+* **Datos generales**: Fecha del registro y turno.
+* **1. Reubicaciones**: Activación mediante casilla, selección de carretilleros y **Nº de Pallets**.
+* **2. Compactaciones**: Activación mediante casilla, selección de carretilleros, **Nº de Compactaciones** y tiempo en operación (horas y minutos en tramos de 15 minutos).
+* **3. NCT's**: Activación mediante casilla con soporte dinámico para múltiples NCT (`Añadir nueva NCT` / `Quitar última NCT`), registrando **Nº de Pedido**, **Carretillero**, **Nº de Cajas** y tiempo en operación.
+* **Envío**: Envía una o varias filas mediante `action: "update_reub"`.
 
-Ejecutar la aplicación:
+### 2.5. Preparación Cargas
+* **Datos generales**: Fecha del registro y turno.
+* **Bloques independientes**:
+  1. **Preparación Cargas Cliente**: Carretilleros, tiempo en operación, **Nº de Pallets** y selector de reenfardado/reetiquetado (`No` / `Sí` con número de pallets).
+  2. **Preparación Mailing**: Carretilleros, tiempo en operación y **Nº de Pallets**.
+  3. **Preparación Persán**: Carretilleros, tiempo en operación y **Nº de Pallets**.
+* **Envío**: Envía mediante `action: "update_prep_cargas"`.
 
-Bash
-streamlit run app.py
-⚡ Backend (Google Apps Script)
-El backend optimizado en Google Apps Script (Código.gs) utiliza:
+### 2.6. Archivos del Turno
+* **Datos generales**: Fecha del registro y turno.
+* **Adjuntos**:
+  * **Excel Reubicaciones** (`.xlsx`, `.xls`).
+  * **Archivo Compactación / NCT's** (`.jpg`, `.jpeg`, `.png`, `.webp`).
+* **Envío**: Codifica los archivos en Base64 y los envía a Apps Script (`action: "update_archivos_turno"`) para almacenarlos en Drive y registrar los enlaces en la hoja correspondiente, mostrándolos en la tabla inferior con `LinkColumn`.
 
-Lectura en memoria masiva (getValues()) para evitar cuellos de botella en bucles celda por celda.
+---
 
-Algoritmo de inserción segura que localiza la primera fila libre a partir de la fila 5 de forma instantánea y sin conflictos de arrays.
+## 3. Área Privada: Registro de Horas y Reglas de Cálculo
 
-Automatización de metadatos (cálculo de mes, semana ISO y día de la semana) a partir de la fecha introducida.
+Debajo de un separador en la barra lateral se encuentra el bloque **Área privada** con un desplegable para acceder a **Registro de Horas**.
+
+### 3.1. Seguridad y Auto-bloqueo
+* **Contraseña**: Validada contra `st.secrets["CLAVE_MENSUAL_CARRETILLEROS"]` (con valor de respaldo si no está definida).
+* **Bloqueo al recargar**: Al actualizar la página (`F5` o recarga del navegador), el estado de sesión se reinicia y la sección vuelve a quedar bloqueada.
+* **Bloqueo al cambiar de sección**: Si el usuario navega a cualquiera de las secciones operativas o devuelve el desplegable de **Área privada** a su estado inicial, se revoca el acceso y se limpia la expiración.
+* **Caducidad a los 5 minutos**: Al desbloquear se fija una marca de expiración a `300` segundos (`5 * 60`). Si supera ese tiempo, el acceso se bloquea automáticamente. También incluye un botón **🔒 Bloquear** manual.
+
+### 3.2. Filtros Disponibles
+Una vez desbloqueada la vista, permite filtrar la matriz por:
+* **Mes** (`Mes Año`, por defecto el mes y año actual).
+* **Turno** (`Todos`, `Mañana`, `Tarde`, `Noche`).
+* **Semana** (`Todas` o semanas disponibles para el mes/turno seleccionado, leyendo la columna `Semana` o calculando la semana ISO de `Fecha Registro`).
+* **Día** (`Todos` o fechas `YYYY-MM-DD` disponibles según los filtros anteriores).
+
+### 3.3. Reglas de Negocio para el Cálculo de Horas
+Los tiempos se convierten a **horas decimales** (`minutos / 60.0`, redondeadas a 2 decimales) con filas por actividad (`Muelles`, `Producción`, `Compactaciones`, `NCT's`, `Preparación Cargas`), columnas por carretillero y fila/columna de **Total Horas**:
+
+* **Día operativo**: Las horas anteriores a las `06:00` se desplazan `+24` horas en el eje operativo (`06:00` a `05:59` del día siguiente) para tratar correctamente los turnos de noche.
+* **Muelles — Lanzaderas**: Agrupa eventos por `(Fecha Registro, Turno, Matrícula)` ordenados cronológicamente. Si una `Descarga` va seguida de una `Carga` con una diferencia de inicio de carga respecto al fin de descarga de entre `0` y `90` minutos, se fusiona el intervalo desde el inicio de la descarga hasta el fin de la carga y se combinan los carretilleros participantes; en caso contrario, cada evento se calcula individualmente de `Hora Inicio` a `Hora Fin`.
+* **Muelles — Cargas de Cliente**: Calcula la duración desde `H. Picada` hasta `Hora Fin`.
+* **Producción**: Suma `Tiempo Maquilado + Tiempo Chequeo` por fila.
+* **Reubicaciones, Compactaciones y NCT's**: Las **reubicaciones quedan excluidas** del cálculo de horas; se contabilizan `Tiempo Compact` (asignado a `Carretillero C.`) y `Tiempo NCT` (asignado a `Carretillero NCT`).
+* **Preparación Cargas**: Suma `Tiempo Prep. Clien` (`Carre Cliente`), `Tiempo Prep. Mail` (`Carre Mailing`) y `Tiempo Prep. Persán` (`Carre Persán`) en la actividad `Preparación Cargas`.
+* **Tiempo completo por carretillero y plantilla visible**: Cada minuto válido de una fila se acredita completo a cada carretillero listado en esa fila (separado por comas), y se muestran todos los carretilleros configurados/presentes aunque acumulen `0.0` horas en el filtro activo.
+
+---
+
+## 4. Gestión de Carretilleros y Assets Locales
+
+* **Lista de carretilleros**: Parte de `CARRETILLEROS_BASE` en `app.py`, admite altas temporales en sesión (`st.session_state.carretilleros_extra`) y detecta automáticamente nombres presentes en los datos leídos de Google Sheets al construir la matriz de horas. Para incorporar carretilleros de forma permanente en todos los desplegables y matrices desde el inicio, añádelos a `CARRETILLEROS_BASE`.
+* **Imágenes esperadas en el directorio**:
+  * `AZENTIS-SIN-FONDO.png`
+  * `Lanzadera.png`
+  * `Clientes.png`
+  * `Pallet.png`
+  * `Carretilla.png`
+  * `Cargas.png`
+  * `Turnos.png`
+
+---
+
+## 5. Despliegue y Configuración
+
+1. **Dependencias**: Asegúrate de incluir en `requirements.txt` al menos `streamlit`, `pandas`, `requests` y `Pillow`.
+2. **Secretos en Streamlit (`.streamlit/secrets.toml` o Streamlit Cloud Secrets)**:
+   ```toml
+   CLAVE_MENSUAL_CARRETILLEROS = "tu_contraseña_segura"
+   ```
+3. **Ejecución local**:
+   ```bash
+   streamlit run app.py
+   ```
