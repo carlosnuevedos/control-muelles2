@@ -291,7 +291,7 @@ def obtener_lista_carretilleros():
     return sorted(lista)
 
 # ==============================================================================
-# FUNCIONES PARA CUADRO MENSUAL DE CARRETILLEROS (HORAS DECIMALES)
+# FUNCIONES PARA REGISTRO DE HORAS (HORAS DECIMALES)
 # ==============================================================================
 MESES_ES = [
     "Enero", "Febrero", "Marzo", "Abril", "Mayo", "Junio",
@@ -558,7 +558,7 @@ def calcular_matriz_mensual_horas(
 
 # --- NAVEGACIÓN PRINCIPAL ---
 st.sidebar.title("Navegación")
-modo_app = st.sidebar.radio(
+seccion_operativa = st.sidebar.radio(
     "Selecciona el apartado:",
     [
         "Control Lanzaderas",
@@ -566,10 +566,32 @@ modo_app = st.sidebar.radio(
         "Producción",
         "Reubicaciones, Compactaciones y NCT's",
         "Preparación Cargas",
-        "Archivos del Turno",
-        "Cuadro Mensual Carretilleros"
-    ]
+        "Archivos del Turno"
+    ],
+    key="nav_operativa"
 )
+
+st.sidebar.divider()
+st.sidebar.markdown("<p style='font-size: 12px; font-weight: 700; color: #666666; margin-bottom: 4px;'>ÁREA PRIVADA</p>", unsafe_allow_html=True)
+seccion_privada = st.sidebar.radio(
+    "Acceso restringido:",
+    ["Ninguna", "Registro de Horas"],
+    label_visibility="collapsed",
+    key="nav_privada"
+)
+
+if "ultima_vista_activa" not in st.session_state:
+    st.session_state.ultima_vista_activa = seccion_operativa
+
+vista_actual = "Registro de Horas" if seccion_privada == "Registro de Horas" else seccion_operativa
+
+if vista_actual != st.session_state.ultima_vista_activa:
+    if st.session_state.ultima_vista_activa == "Registro de Horas":
+        st.session_state.acceso_horas_ok = False
+        st.session_state.expira_horas_en = None
+    st.session_state.ultima_vista_activa = vista_actual
+
+modo_app = vista_actual
 
 
 # ==============================================================================
@@ -1652,35 +1674,53 @@ elif modo_app == "Archivos del Turno":
 
 
 # ==============================================================================
-# SECCIÓN 7 (PRIVADA): CUADRO MENSUAL DE CARRETILLEROS
+# SECCIÓN PRIVADA: REGISTRO DE HORAS
 # ==============================================================================
-elif modo_app == "Cuadro Mensual Carretilleros":
-    st.subheader("🔐 Cuadro Mensual de Carretilleros (Horas)")
+elif modo_app == "Registro de Horas":
+    st.subheader("🔐 Registro de Horas")
 
-    if "acceso_mensual_ok" not in st.session_state:
-        st.session_state.acceso_mensual_ok = False
+    DURACION_SESION_SEG = 5 * 60  # 5 minutos
+
+    if "acceso_horas_ok" not in st.session_state:
+        st.session_state.acceso_horas_ok = False
+    if "expira_horas_en" not in st.session_state:
+        st.session_state.expira_horas_en = None
+
+    if st.session_state.acceso_horas_ok and st.session_state.expira_horas_en is not None:
+        if time.time() > st.session_state.expira_horas_en:
+            st.session_state.acceso_horas_ok = False
+            st.session_state.expira_horas_en = None
+            st.warning("⏱️ La sesión de **Registro de Horas** ha caducado tras 5 minutos. Vuelve a introducir la contraseña.")
 
     clave_correcta = st.secrets.get("CLAVE_MENSUAL_CARRETILLEROS", "admin123")
 
-    if not st.session_state.acceso_mensual_ok:
-        st.info("Introduce la contraseña para consultar el cuadro mensual por carretillero y actividad.")
-        with st.form("form_login_mensual"):
-            clave_ingresada = st.text_input("Contraseña", type="password")
+    if not st.session_state.acceso_horas_ok:
+        with st.form("form_login_registro_horas"):
+            st.write("Introduce la contraseña para ver el cuadro de horas:")
+            clave_ingresada = st.text_input("Contraseña", type="password", placeholder="Escribe tu contraseña...")
             entrar_btn = st.form_submit_button("Desbloquear")
             if entrar_btn:
                 if clave_ingresada == clave_correcta:
-                    st.session_state.acceso_mensual_ok = True
+                    st.session_state.acceso_horas_ok = True
+                    st.session_state.expira_horas_en = time.time() + DURACION_SESION_SEG
                     st.rerun()
                 else:
                     st.error("❌ Contraseña incorrecta.")
     else:
-        col_lock1, col_lock2 = st.columns([0.8, 0.2])
-        with col_lock2:
+        segundos_restantes = max(0, int(st.session_state.expira_horas_en - time.time()))
+        mins_rest = segundos_restantes // 60
+        segs_rest = segundos_restantes % 60
+
+        col_info, col_lock = st.columns([0.78, 0.22])
+        with col_info:
+            st.caption(f"🔓 Sesión activa • Bloqueo automático en **{mins_rest}:{segs_rest:02d}**")
+        with col_lock:
             if st.button("🔒 Bloquear"):
-                st.session_state.acceso_mensual_ok = False
+                st.session_state.acceso_horas_ok = False
+                st.session_state.expira_horas_en = None
                 st.rerun()
 
-        with st.spinner("Cargando datos para el cuadro de horas..."):
+        with st.spinner("Cargando datos para el registro de horas..."):
             if st.session_state.df_registros is None:
                 st.session_state.df_registros = cargar_registros_lanzaderas()
             if st.session_state.df_clientes is None:
@@ -1721,7 +1761,6 @@ elif modo_app == "Cuadro Mensual Carretilleros":
             turno_sel = st.selectbox("Turno", ["Todos", "Mañana", "Tarde", "Noche"])
 
         semanas_set = set()
-        dias_set = set()
         for df_tmp in dfs_fuente:
             if df_tmp is not None and not df_tmp.empty and "Fecha Registro" in df_tmp.columns:
                 for _, row in df_tmp.iterrows():
@@ -1732,11 +1771,8 @@ elif modo_app == "Cuadro Mensual Carretilleros":
                     if turno_sel != "Todos" and t_val != turno_sel:
                         continue
                     sem_v = _obtener_semana_registro(row)
-                    dia_v = _obtener_dia_registro(row)
                     if sem_v:
                         semanas_set.add(sem_v)
-                    if dia_v:
-                        dias_set.add(dia_v)
 
         semanas_lista = ["Todas"] + sorted(list(semanas_set), key=lambda x: (not x.isdigit(), int(x) if x.isdigit() else 0, x))
 
