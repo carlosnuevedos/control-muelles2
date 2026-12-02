@@ -238,7 +238,7 @@ def cargar_registros_prep_cargas(forzar_refresco=False):
 def cargar_registros_archivos_turno(forzar_refresco=False):
     return leer_hoja_segura("leer_archivos_turno", COLS_NECESARIAS_ARCHIVOS_TURNO, forzar_refresco=forzar_refresco)
 
-# Inicializar estados en memoria sin bloquear el arranque con las 6 hojas de golpe
+# Inicializar estados en memoria sin bloquear el arranque con las hojas de golpe
 if "df_registros" not in st.session_state: st.session_state.df_registros = None
 if "df_clientes" not in st.session_state: st.session_state.df_clientes = None
 if "df_produccion" not in st.session_state: st.session_state.df_produccion = None
@@ -294,6 +294,261 @@ def obtener_lista_carretilleros():
         if c not in lista: lista.append(c)
     return sorted(lista)
 
+# ==============================================================================
+# FUNCIONES PARA CUADRO MENSUAL DE CARRETILLEROS (HORAS DECIMALES)
+# ==============================================================================
+MESES_ES = [
+    "Enero", "Febrero", "Marzo", "Abril", "Mayo", "Junio",
+    "Julio", "Agosto", "Septiembre", "Octubre", "Noviembre", "Diciembre"
+]
+
+def _hora_a_min_operativos(texto_hora):
+    """Convierte 'HH:MM' a minutos desde las 00:00, tratando 00:00-05:59 como +24h (jornada 06:00 a 05:59)."""
+    if not texto_hora:
+        return None
+    s = str(texto_hora).split("(")[0].strip()
+    if ":" not in s:
+        return None
+    try:
+        partes = s.split(":")
+        h = int(partes[0])
+        m = int(partes[1])
+        if not (0 <= h <= 23 and 0 <= m <= 59):
+            return None
+        mins = h * 60 + m
+        if mins < 6 * 60:
+            mins += 24 * 60
+        return mins
+    except Exception:
+        return None
+
+def _duracion_min(ini_str, fin_str):
+    m_ini = _hora_a_min_operativos(ini_str)
+    m_fin = _hora_a_min_operativos(fin_str)
+    if m_ini is None or m_fin is None:
+        return 0
+    if m_fin < m_ini:
+        m_fin += 24 * 60
+    return max(0, m_fin - m_ini)
+
+def _separar_carretilleros(valor):
+    if not valor:
+        return []
+    return [c.strip() for c in str(valor).split(",") if c and c.strip()]
+
+def _extraer_mes_anio(fecha_str):
+    s = str(fecha_str).strip()
+    if len(s) >= 7 and "-" in s:
+        try:
+            partes = s.split("-")
+            anio = int(partes[0])
+            mes_num = int(partes[1])
+            if 1 <= mes_num <= 12:
+                return f"{MESES_ES[mes_num - 1]} {anio}"
+        except Exception:
+            pass
+    return ""
+
+def _sumar_a_matriz(matriz, actividad, carretilleros, minutos):
+    if minutos <= 0 or not carretilleros:
+        return
+    horas = minutos / 60.0
+    for carr in carretilleros:
+        matriz.setdefault(actividad, {})
+        matriz[actividad][carr] = matriz[actividad].get(carr, 0.0) + horas
+
+def calcular_matriz_mensual_horas(periodo_sel, turno_sel, df_lanz, df_cli, df_prod, df_reub, df_prep):
+    """Devuelve un DataFrame con Eje Y = Actividades y Eje X = Carretilleros (horas decimales)."""
+    actividades_orden = [
+        "Muelles",
+        "Producción",
+        "Compactaciones",
+        "NCT's",
+        "Preparación Cargas"
+    ]
+    matriz = {act: {} for act in actividades_orden}
+
+    def pasa_filtro(fecha_val, turno_val):
+        if _extraer_mes_anio(fecha_val) != periodo_sel:
+            return False
+        if turno_sel != "Todos" and str(turno_val or "").strip() != turno_sel:
+            return False
+        return True
+
+    # 1. MUELLES - LANZADERAS (agrupado por Fecha + Turno + Matrícula, ventana 90 min)
+    if df_lanz is not None and not df_lanz.empty:
+        eventos_lanz = []
+        for idx, row in df_lanz.iterrows():
+            f_str = str(row.get("Fecha Registro", "")).strip()
+            t_str = str(row.get("Turno", "")).strip()
+            if not pasa_filtro(f_str, t_str):
+                continue
+            mat = str(row.get("Matrícula", "")).strip().upper()
+            op = str(row.get("Operación", "")).strip()
+            h_ini = str(row.get("Hora Inicio", "")).strip()
+            h_fin = str(row.get("Hora Fin", "")).strip()
+            carrs = _separar_carretilleros(row.get("Carretillero", ""))
+            min_ini = _hora_a_min_operativos(h_ini)
+            min_fin = _hora_a_min_operativos(h_fin)
+            if min_ini is not None and min_fin is not None and min_fin < min_ini:
+                min_fin += 24 * 60
+            eventos_lanz.append({
+                "orden_orig": idx,
+                "fecha": f_str,
+                "turno": t_str,
+                "matricula": mat,
+                "op": op,
+                "min_ini": min_ini,
+                "min_fin": min_fin,
+                "carrs": carrs
+            })
+
+        grupos = {}
+        for ev in eventos_lanz:
+            clave = (ev["fecha"], ev["turno"], ev["matricula"])
+            grupos.setdefault(clave, []).append(ev)
+
+        for clave, lista_ev in grupos.items():
+            lista_ev.sort(key=lambda x: (x["min_ini"] if x["min_ini"] is not None else 999999, x["orden_orig"]))
+            usados = [False] * len(lista_ev)
+
+            for i, ev in enumerate(lista_ev):
+                if usados[i] or ev["min_ini"] is None or ev["min_fin"] is None:
+                    continue
+
+                if ev["op"] == "Descarga":
+                    idx_carga_match = None
+                    for j in range(i + 1, len(lista_ev)):
+                        cand = lista_ev[j]
+                        if not usados[j] and cand["op"] == "Carga" and cand["min_ini"] is not None and cand["min_fin"] is not None:
+                            if 0 <= (cand["min_ini"] - ev["min_fin"]) <= 90:
+                                idx_carga_match = j
+                                break
+
+                    if idx_carga_match is not None:
+                        carga_ev = lista_ev[idx_carga_match]
+                        usados[i] = True
+                        usados[idx_carga_match] = True
+                        dur = max(0, carga_ev["min_fin"] - ev["min_ini"])
+                        carrs_combinados = list(dict.fromkeys(ev["carrs"] + carga_ev["carrs"]))
+                        _sumar_a_matriz(matriz, "Muelles", carrs_combinados, dur)
+                    else:
+                        usados[i] = True
+                        dur = max(0, ev["min_fin"] - ev["min_ini"])
+                        _sumar_a_matriz(matriz, "Muelles", ev["carrs"], dur)
+
+                elif ev["op"] == "Carga":
+                    usados[i] = True
+                    dur = max(0, ev["min_fin"] - ev["min_ini"])
+                    _sumar_a_matriz(matriz, "Muelles", ev["carrs"], dur)
+
+    # 2. MUELLES - CARGAS DE CLIENTE (desde H. Picada hasta Hora Fin)
+    if df_cli is not None and not df_cli.empty:
+        for _, row in df_cli.iterrows():
+            f_str = str(row.get("Fecha Registro", "")).strip()
+            t_str = str(row.get("Turno", "")).strip()
+            if not pasa_filtro(f_str, t_str):
+                continue
+            dur = _duracion_min(row.get("H. Picada", ""), row.get("Hora Fin", ""))
+            carrs = _separar_carretilleros(row.get("Carretillero", ""))
+            _sumar_a_matriz(matriz, "Muelles", carrs, dur)
+
+    # 3. PRODUCCIÓN (Tiempo Maquilado + Tiempo Chequeo)
+    if df_prod is not None and not df_prod.empty:
+        for _, row in df_prod.iterrows():
+            f_str = str(row.get("Fecha Registro", "")).strip()
+            t_str = str(row.get("Turno", "")).strip()
+            if not pasa_filtro(f_str, t_str):
+                continue
+            try:
+                t_maq = float(row.get("Tiempo Maquilado", 0) or 0)
+            except Exception:
+                t_maq = 0.0
+            try:
+                t_cheq = float(row.get("Tiempo Chequeo", 0) or 0)
+            except Exception:
+                t_cheq = 0.0
+            carrs = _separar_carretilleros(row.get("Carretillero", ""))
+            _sumar_a_matriz(matriz, "Producción", carrs, t_maq + t_cheq)
+
+    # 4. REUB, COMP Y NCT'S (Reubicaciones excluidas; Compactaciones y NCT's sí)
+    if df_reub is not None and not df_reub.empty:
+        for _, row in df_reub.iterrows():
+            f_str = str(row.get("Fecha Registro", "")).strip()
+            t_str = str(row.get("Turno", "")).strip()
+            if not pasa_filtro(f_str, t_str):
+                continue
+
+            try:
+                t_comp = float(row.get("Tiempo Compact", 0) or 0)
+            except Exception:
+                t_comp = 0.0
+            carrs_comp = _separar_carretilleros(row.get("Carretillero C.", ""))
+            _sumar_a_matriz(matriz, "Compactaciones", carrs_comp, t_comp)
+
+            try:
+                t_nct = float(row.get("Tiempo NCT", 0) or 0)
+            except Exception:
+                t_nct = 0.0
+            carrs_nct = _separar_carretilleros(row.get("Carretillero NCT", ""))
+            _sumar_a_matriz(matriz, "NCT's", carrs_nct, t_nct)
+
+    # 5. PREPARACIÓN CARGAS (Cliente + Mailing + Persán)
+    if df_prep is not None and not df_prep.empty:
+        for _, row in df_prep.iterrows():
+            f_str = str(row.get("Fecha Registro", "")).strip()
+            t_str = str(row.get("Turno", "")).strip()
+            if not pasa_filtro(f_str, t_str):
+                continue
+
+            try:
+                t_p_cli = float(row.get("Tiempo Prep. Clien", 0) or 0)
+            except Exception:
+                t_p_cli = 0.0
+            _sumar_a_matriz(matriz, "Preparación Cargas", _separar_carretilleros(row.get("Carre Cliente", "")), t_p_cli)
+
+            try:
+                t_p_mail = float(row.get("Tiempo Prep. Mail", 0) or 0)
+            except Exception:
+                t_p_mail = 0.0
+            _sumar_a_matriz(matriz, "Preparación Cargas", _separar_carretilleros(row.get("Carre Mailing", "")), t_p_mail)
+
+            try:
+                t_p_pers = float(row.get("Tiempo Prep. Persán", 0) or 0)
+            except Exception:
+                t_p_pers = 0.0
+            _sumar_a_matriz(matriz, "Preparación Cargas", _separar_carretilleros(row.get("Carre Persán", "")), t_p_pers)
+
+    todos_carrs = sorted(list(dict.fromkeys(
+        obtener_lista_carretilleros() + [
+            c for act_dict in matriz.values() for c in act_dict.keys()
+        ]
+    )))
+
+    filas_df = []
+    for act in actividades_orden:
+        fila = {"Actividad": act}
+        for c in todos_carrs:
+            fila[c] = round(matriz.get(act, {}).get(c, 0.0), 2)
+        filas_df.append(fila)
+
+    df_res = pd.DataFrame(filas_df)
+    if not df_res.empty and todos_carrs:
+        carrs_activos = [c for c in todos_carrs if df_res[c].sum() > 0]
+        if carrs_activos:
+            df_res = df_res[["Actividad"] + carrs_activos]
+        else:
+            df_res = df_res[["Actividad"]]
+
+        df_res["Total Horas"] = df_res.drop(columns=["Actividad"]).sum(axis=1).round(2)
+        fila_totales = {"Actividad": "Total Horas"}
+        for col in df_res.columns:
+            if col != "Actividad":
+                fila_totales[col] = round(df_res[col].sum(), 2)
+        df_res = pd.concat([df_res, pd.DataFrame([fila_totales])], ignore_index=True)
+
+    return df_res
+
 # --- NAVEGACIÓN PRINCIPAL ---
 st.sidebar.title("Navegación")
 modo_app = st.sidebar.radio(
@@ -304,7 +559,8 @@ modo_app = st.sidebar.radio(
         "Producción",
         "Reubicaciones, Compactaciones y NCT's",
         "Preparación Cargas",
-        "Archivos del Turno"
+        "Archivos del Turno",
+        "Cuadro Mensual Carretilleros"
     ]
 )
 
@@ -1288,7 +1544,6 @@ elif modo_app == "Archivos del Turno":
 
     st.divider()
 
-    # --- SUBAPARTADO 1: SUBIR EXCEL REUBICACIONES ---
     activar_subir_reub = st.checkbox("📊 Subir Excel Reubicaciones", key=f"chk_subir_reub_{reset_idx}")
     archivo_reub_subido = None
     if activar_subir_reub:
@@ -1301,7 +1556,6 @@ elif modo_app == "Archivos del Turno":
 
     st.divider()
 
-    # --- SUBAPARTADO 2: SUBIR ARCHIVO COMPACTACIÓN/NCT'S ---
     activar_subir_comp = st.checkbox("📸 Subir Archivo Compactación/NCT's", key=f"chk_subir_comp_{reset_idx}")
     archivo_comp_subido = None
     if activar_subir_comp:
@@ -1388,3 +1642,88 @@ elif modo_app == "Archivos del Turno":
         )
     else:
         st.info("Aún no hay archivos registrados en este apartado.")
+
+
+# ==============================================================================
+# SECCIÓN 7 (PRIVADA): CUADRO MENSUAL DE CARRETILLEROS
+# ==============================================================================
+elif modo_app == "Cuadro Mensual Carretilleros":
+    st.subheader("🔐 Cuadro Mensual de Carretilleros (Horas)")
+
+    if "acceso_mensual_ok" not in st.session_state:
+        st.session_state.acceso_mensual_ok = False
+
+    clave_correcta = st.secrets.get("CLAVE_MENSUAL_CARRETILLEROS", "admin123")
+
+    if not st.session_state.acceso_mensual_ok:
+        st.info("Introduce la contraseña para consultar el cuadro mensual por carretillero y actividad.")
+        with st.form("form_login_mensual"):
+            clave_ingresada = st.text_input("Contraseña", type="password")
+            entrar_btn = st.form_submit_button("Desbloquear")
+            if entrar_btn:
+                if clave_ingresada == clave_correcta:
+                    st.session_state.acceso_mensual_ok = True
+                    st.rerun()
+                else:
+                    st.error("❌ Contraseña incorrecta.")
+    else:
+        col_lock1, col_lock2 = st.columns([0.8, 0.2])
+        with col_lock2:
+            if st.button("🔒 Bloquear"):
+                st.session_state.acceso_mensual_ok = False
+                st.rerun()
+
+        with st.spinner("Calculando cuadro mensual de horas..."):
+            if st.session_state.df_registros is None:
+                st.session_state.df_registros = cargar_registros_lanzaderas()
+            if st.session_state.df_clientes is None:
+                st.session_state.df_clientes = cargar_registros_clientes()
+            if st.session_state.df_produccion is None:
+                st.session_state.df_produccion = cargar_registros_produccion()
+            if st.session_state.df_reub is None:
+                st.session_state.df_reub = cargar_registros_reub()
+            if st.session_state.df_prep_cargas is None:
+                st.session_state.df_prep_cargas = cargar_registros_prep_cargas()
+
+        periodos_set = set()
+        for df_tmp in [
+            st.session_state.df_registros,
+            st.session_state.df_clientes,
+            st.session_state.df_produccion,
+            st.session_state.df_reub,
+            st.session_state.df_prep_cargas
+        ]:
+            if df_tmp is not None and not df_tmp.empty and "Fecha Registro" in df_tmp.columns:
+                for f_val in df_tmp["Fecha Registro"].dropna():
+                    p = _extraer_mes_anio(f_val)
+                    if p:
+                        periodos_set.add(p)
+
+        periodo_actual_defecto = f"{MESES_ES[fecha_hoy_local.month - 1]} {fecha_hoy_local.year}"
+        periodos_lista = sorted(list(periodos_set))
+        if periodo_actual_defecto not in periodos_lista:
+            periodos_lista.insert(0, periodo_actual_defecto)
+
+        col_f_mes, col_f_tur = st.columns(2)
+        with col_f_mes:
+            idx_def = periodos_lista.index(periodo_actual_defecto) if periodo_actual_defecto in periodos_lista else 0
+            periodo_sel = st.selectbox("Mes", periodos_lista, index=idx_def)
+        with col_f_tur:
+            turno_sel = st.selectbox("Turno", ["Todos", "Mañana", "Tarde", "Noche"])
+
+        st.caption("Valores en **horas decimales** (ej. `1.5` = 1h 30m). Muelles incluye lanzaderas (ventana de 90 min entre descarga y carga) y cargas de cliente. Reubicaciones excluidas.")
+
+        df_matriz = calcular_matriz_mensual_horas(
+            periodo_sel,
+            turno_sel,
+            st.session_state.df_registros,
+            st.session_state.df_clientes,
+            st.session_state.df_produccion,
+            st.session_state.df_reub,
+            st.session_state.df_prep_cargas
+        )
+
+        if not df_matriz.empty and len(df_matriz.columns) > 1:
+            st.dataframe(df_matriz.set_index("Actividad"), use_container_width=True)
+        else:
+            st.info(f"No hay horas registradas para **{periodo_sel}** ({turno_sel}).")
