@@ -652,6 +652,15 @@ if modo_app == "Control Lanzaderas":
     with col_f2:
         st.markdown('<p style="font-size: 14px; font-weight: 600; margin-bottom: 6px; color: inherit;">Carretillero(s)</p>', unsafe_allow_html=True)
         clave_multi_lanz = f"multi_carretilleros_lanz_{r_lanz}"
+        clave_pendiente_lanz = f"pendiente_carr_lanz_{r_lanz}"
+
+        if clave_pendiente_lanz in st.session_state:
+            actuales_previos = list(st.session_state.get(clave_multi_lanz, []))
+            for c_nuevo in st.session_state.pop(clave_pendiente_lanz):
+                if c_nuevo not in actuales_previos:
+                    actuales_previos.append(c_nuevo)
+            st.session_state[clave_multi_lanz] = actuales_previos
+
         carretilleros_lanz_sel = st.multiselect(
             "Carretillero(s)",
             carretilleros_actuales,
@@ -666,10 +675,7 @@ if modo_app == "Control Lanzaderas":
             if btn_add_carr and nuevo_carr:
                 if nuevo_carr not in st.session_state.carretilleros_extra:
                     st.session_state.carretilleros_extra.append(nuevo_carr)
-                actuales = list(st.session_state.get(clave_multi_lanz, []))
-                if nuevo_carr not in actuales:
-                    actuales.append(nuevo_carr)
-                st.session_state[clave_multi_lanz] = actuales
+                st.session_state[clave_pendiente_lanz] = [nuevo_carr]
                 st.session_state.modo_carr_lanz = "Seleccionar existente"
                 st.rerun()
 
@@ -941,6 +947,15 @@ elif modo_app == "Cargas de Cliente":
     with col_c2:
         st.markdown('<p style="font-size: 14px; font-weight: 600; margin-bottom: 6px; color: inherit;">Carretillero(s)</p>', unsafe_allow_html=True)
         clave_multi_cli = f"multi_carr_cli_{r_cli}"
+        clave_pendiente_cli = f"pendiente_carr_cli_{r_cli}"
+
+        if clave_pendiente_cli in st.session_state:
+            actuales_cli_previos = list(st.session_state.get(clave_multi_cli, []))
+            for c_nuevo in st.session_state.pop(clave_pendiente_cli):
+                if c_nuevo not in actuales_cli_previos:
+                    actuales_cli_previos.append(c_nuevo)
+            st.session_state[clave_multi_cli] = actuales_cli_previos
+
         carretilleros_cli_sel = st.multiselect(
             "Carretillero(s) (Cliente)",
             carretilleros_actuales,
@@ -955,10 +970,7 @@ elif modo_app == "Cargas de Cliente":
             if btn_add_carr_cli and nuevo_carr_cli:
                 if nuevo_carr_cli not in st.session_state.carretilleros_extra:
                     st.session_state.carretilleros_extra.append(nuevo_carr_cli)
-                actuales_cli = list(st.session_state.get(clave_multi_cli, []))
-                if nuevo_carr_cli not in actuales_cli:
-                    actuales_cli.append(nuevo_carr_cli)
-                st.session_state[clave_multi_cli] = actuales_cli
+                st.session_state[clave_pendiente_cli] = [nuevo_carr_cli]
                 st.session_state.modo_carr_cli = "Seleccionar existente"
                 st.rerun()
 
