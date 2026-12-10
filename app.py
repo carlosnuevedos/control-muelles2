@@ -268,11 +268,16 @@ def calcular_turno(hora, minuto):
     elif 840 <= total_minutos <= 1315: return "Tarde"
     else: return "Noche"
 
-def _min_operativos_abs(hora, minuto):
-    mins = (int(hora) * 60) + int(minuto)
-    if mins < 6 * 60:
-        mins += 24 * 60
-    return mins
+def _delta_min_reloj(h_ini, m_ini, h_fin, m_fin):
+    t1 = (int(h_ini) * 60) + int(m_ini)
+    t2 = (int(h_fin) * 60) + int(m_fin)
+    diff = t2 - t1
+    if diff < 0:
+        diff += 24 * 60
+    return diff
+
+def _es_anterior_reloj(h_ini, m_ini, h_fin, m_fin, max_horas_avance=12):
+    return _delta_min_reloj(h_ini, m_ini, h_fin, m_fin) > (max_horas_avance * 60)
 
 def heredar_hora(valor_origen, claves_destino, clave_memoria):
     anterior = st.session_state.get(clave_memoria)
@@ -830,14 +835,6 @@ if modo_app == "Control Lanzaderas":
         if not activar_descarga and not activar_carga:
             errores_lanz.append("No se ha marcado Descarga ni Carga.")
 
-        t_lleg_d_abs = _min_operativos_abs(d_llegada_h, d_llegada_m)
-        t_ini_d_abs = _min_operativos_abs(d_inicio_h, d_inicio_m)
-        t_fin_d_abs = _min_operativos_abs(d_fin_h, d_fin_m)
-
-        t_lleg_c_abs = _min_operativos_abs(c_llegada_h, c_llegada_m)
-        t_ini_c_abs = _min_operativos_abs(c_inicio_h, c_inicio_m)
-        t_fin_c_abs = _min_operativos_abs(c_fin_h, c_fin_m)
-
         if activar_descarga:
             if not albaran_descarga.strip():
                 errores_lanz.append("No se ha rellenado el Nº de Albarán de Descarga.")
@@ -846,9 +843,9 @@ if modo_app == "Control Lanzaderas":
             if t_lleg_d == t_ini_d == t_fin_d:
                 errores_lanz.append("En Descarga, la Hora de Llegada, Hora de Inicio y Hora de Fin no pueden ser iguales.")
             else:
-                if t_ini_d_abs < t_lleg_d_abs:
+                if _es_anterior_reloj(d_llegada_h, d_llegada_m, d_inicio_h, d_inicio_m):
                     errores_lanz.append("En Descarga, la Hora de Inicio no puede ser anterior a la Hora de Llegada.")
-                if t_fin_d_abs < t_ini_d_abs:
+                if _es_anterior_reloj(d_inicio_h, d_inicio_m, d_fin_h, d_fin_m):
                     errores_lanz.append("En Descarga, la Hora de Fin no puede ser anterior a la Hora de Inicio.")
 
         if activar_carga:
@@ -860,12 +857,12 @@ if modo_app == "Control Lanzaderas":
                 errores_lanz.append("En Carga, la Hora de Llegada, Hora de Inicio y Hora de Fin no pueden ser iguales.")
             else:
                 if activar_descarga:
-                    if t_ini_c_abs < t_fin_d_abs:
+                    if _es_anterior_reloj(d_fin_h, d_fin_m, c_inicio_h, c_inicio_m):
                         errores_lanz.append("En Carga, la Hora de Inicio no puede ser anterior a la Hora de Fin de Descarga.")
                 else:
-                    if t_ini_c_abs < t_lleg_c_abs:
+                    if _es_anterior_reloj(c_llegada_h, c_llegada_m, c_inicio_h, c_inicio_m):
                         errores_lanz.append("En Carga, la Hora de Inicio no puede ser anterior a la Hora de Llegada.")
-                if t_fin_c_abs < t_ini_c_abs:
+                if _es_anterior_reloj(c_inicio_h, c_inicio_m, c_fin_h, c_fin_m):
                     errores_lanz.append("En Carga, la Hora de Fin no puede ser anterior a la Hora de Inicio.")
 
         if errores_lanz:
@@ -875,22 +872,33 @@ if modo_app == "Control Lanzaderas":
             st.session_state.guardando_registro = True
             try:
                 nuevos_datos = []
+                min_esp_d = _delta_min_reloj(d_llegada_h, d_llegada_m, d_inicio_h, d_inicio_m) if activar_descarga else 0
+                min_op_d = _delta_min_reloj(d_inicio_h, d_inicio_m, d_fin_h, d_fin_m) if activar_descarga else 0
+                min_tot_d = min_esp_d + min_op_d
+
                 if activar_descarga:
                     nuevos_datos.append([
                         fecha_registro.strftime("%Y-%m-%d"), matricula.upper(),
                         albaran_descarga.strip(), "Descarga",
                         f"{d_llegada_h:02d}:{d_llegada_m:02d}", f"{d_inicio_h:02d}:{d_inicio_m:02d}", f"{d_fin_h:02d}:{d_fin_m:02d}",
-                        int(t_ini_d - t_lleg_d), int(t_fin_d - t_ini_d), "" if activar_carga else int(t_fin_d - t_lleg_d),
+                        int(min_esp_d), int(min_op_d), "" if activar_carga else int(min_tot_d),
                         int(pallets_descarga), str_carrs_lanz, calcular_turno(d_inicio_h, d_inicio_m), incidencias.strip()
                     ])
                 if activar_carga:
+                    min_esp_c = 0 if activar_descarga else _delta_min_reloj(c_llegada_h, c_llegada_m, c_inicio_h, c_inicio_m)
+                    min_op_c = _delta_min_reloj(c_inicio_h, c_inicio_m, c_fin_h, c_fin_m)
+                    if activar_descarga:
+                        min_esp_entre_ops = _delta_min_reloj(d_fin_h, d_fin_m, c_inicio_h, c_inicio_m)
+                        min_tot_c = min_tot_d + min_esp_entre_ops + min_op_c
+                    else:
+                        min_tot_c = min_esp_c + min_op_c
+
                     nuevos_datos.append([
                         fecha_registro.strftime("%Y-%m-%d"), matricula.upper(),
                         albaran_carga.strip(), "Carga",
                         f"{d_fin_h:02d}:{d_fin_m:02d} (Post-Descarga)" if activar_descarga else f"{c_llegada_h:02d}:{c_llegada_m:02d}",
                         f"{c_inicio_h:02d}:{c_inicio_m:02d}", f"{c_fin_h:02d}:{c_fin_m:02d}",
-                        0 if activar_descarga else int(t_ini_c - t_lleg_c), int(t_fin_c - c_inicio_h * 60 - c_inicio_m),
-                        int(t_fin_c - t_lleg_d) if activar_descarga else int(t_fin_c - t_lleg_c),
+                        int(min_esp_c), int(min_op_c), int(min_tot_c),
                         int(pallets_carga), str_carrs_lanz, calcular_turno(c_inicio_h, c_inicio_m), incidencias.strip()
                     ])
 
@@ -1029,9 +1037,6 @@ elif modo_app == "Cargas de Cliente":
     if submitted_cli:
         str_carrs_cli = ", ".join(carretilleros_cli_sel).strip()
         t_picada, t_comienzo, t_fin = (ph_h * 60) + ph_m, (ci_h * 60) + ci_m, (cf_h * 60) + cf_m
-        t_picada_abs = _min_operativos_abs(ph_h, ph_m)
-        t_comienzo_abs = _min_operativos_abs(ci_h, ci_m)
-        t_fin_abs = _min_operativos_abs(cf_h, cf_m)
 
         errores_cli = []
         if not transporte.strip():
@@ -1045,9 +1050,9 @@ elif modo_app == "Cargas de Cliente":
         if t_picada == t_comienzo == t_fin:
             errores_cli.append("La Hora de Picada, Hora de Comienzo y Hora de Fin no pueden ser iguales.")
         else:
-            if t_comienzo_abs < t_picada_abs:
+            if _es_anterior_reloj(ph_h, ph_m, ci_h, ci_m):
                 errores_cli.append("La Hora de Comienzo no puede ser anterior a la Hora de Picada.")
-            if t_fin_abs < t_comienzo_abs:
+            if _es_anterior_reloj(ci_h, ci_m, cf_h, cf_m):
                 errores_cli.append("La Hora de Fin no puede ser anterior a la Hora de Comienzo.")
 
         if errores_cli:
@@ -1056,10 +1061,12 @@ elif modo_app == "Cargas de Cliente":
         else:
             st.session_state.guardando_registro = True
             try:
+                min_op_cli = _delta_min_reloj(ci_h, ci_m, cf_h, cf_m)
+                min_esp_tot_cli = _delta_min_reloj(ph_h, ph_m, ci_h, ci_m) + min_op_cli
                 fila_cliente = [[
                     fecha_cliente.strftime("%Y-%m-%d"), transporte.strip().upper(),
                     f"{ph_h:02d}:{ph_m:02d}", f"{ci_h:02d}:{ci_m:02d}", f"{cf_h:02d}:{cf_m:02d}",
-                    int(t_fin - t_comienzo), int(t_fin - t_picada), int(num_pallets_cli),
+                    int(min_op_cli), int(min_esp_tot_cli), int(num_pallets_cli),
                     str_carrs_cli, opcion_etiquetas, calcular_turno(ci_h, ci_m), incidencias_cli.strip()
                 ]]
                 response = post_apps_script({"action": "update_cliente", "rows": fila_cliente})
