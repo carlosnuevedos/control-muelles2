@@ -683,11 +683,6 @@ SECCIONES_OPERATIVAS = [
     "Archivos del Turno"
 ]
 
-SECCIONES_PRIVADAS = [
-    "Registro de Horas",
-    "Hoja de Registros"
-]
-
 if "modo_app" not in st.session_state:
     st.session_state.modo_app = SECCIONES_OPERATIVAS[0]
 if "prev_operativa" not in st.session_state:
@@ -706,11 +701,9 @@ seccion_op_elegida = st.sidebar.radio(
 
 if seccion_op_elegida != st.session_state.prev_operativa:
     st.session_state.prev_operativa = seccion_op_elegida
-    if st.session_state.modo_app in SECCIONES_PRIVADAS:
+    if st.session_state.modo_app == "Registro de Horas":
         st.session_state.acceso_horas_ok = False
         st.session_state.expira_horas_en = None
-        st.session_state.acceso_hoja_ok = False
-        st.session_state.expira_hoja_en = None
     st.session_state.modo_app = seccion_op_elegida
     st.session_state.privada_select_version += 1
     st.rerun()
@@ -718,25 +711,21 @@ if seccion_op_elegida != st.session_state.prev_operativa:
 st.sidebar.divider()
 st.sidebar.markdown("<p style='font-size: 13px; font-weight: 700; color: #555555; margin-bottom: 4px;'>Área privada</p>", unsafe_allow_html=True)
 
-opciones_privadas_ui = ["— Seleccionar —"] + SECCIONES_PRIVADAS
-idx_priv = opciones_privadas_ui.index(st.session_state.modo_app) if st.session_state.modo_app in SECCIONES_PRIVADAS else 0
 clave_priv_select = f"nav_privada_select_{st.session_state.privada_select_version}"
 priv_elegida = st.sidebar.selectbox(
     "Área privada",
-    opciones_privadas_ui,
-    index=idx_priv,
+    ["— Seleccionar —", "Registro de Horas"],
+    index=1 if st.session_state.modo_app == "Registro de Horas" else 0,
     label_visibility="collapsed",
     key=clave_priv_select
 )
 
-if priv_elegida in SECCIONES_PRIVADAS and st.session_state.modo_app != priv_elegida:
-    st.session_state.modo_app = priv_elegida
+if priv_elegida == "Registro de Horas" and st.session_state.modo_app != "Registro de Horas":
+    st.session_state.modo_app = "Registro de Horas"
     st.rerun()
-elif priv_elegida == "— Seleccionar —" and st.session_state.modo_app in SECCIONES_PRIVADAS:
+elif priv_elegida == "— Seleccionar —" and st.session_state.modo_app == "Registro de Horas":
     st.session_state.acceso_horas_ok = False
     st.session_state.expira_horas_en = None
-    st.session_state.acceso_hoja_ok = False
-    st.session_state.expira_hoja_en = None
     st.session_state.modo_app = st.session_state.prev_operativa
     st.rerun()
 
@@ -1847,7 +1836,7 @@ elif modo_app == "Archivos del Turno":
 
 
 # ==============================================================================
-# SECCIÓN PRIVADA 1: REGISTRO DE HORAS Y PALLETS
+# SECCIÓN PRIVADA: REGISTRO DE HORAS Y PALLETS
 # ==============================================================================
 elif modo_app == "Registro de Horas":
     st.subheader("🔐 Registro de Horas y Pallets")
@@ -1987,130 +1976,3 @@ elif modo_app == "Registro de Horas":
             st.dataframe(df_matriz_pallets.set_index("Actividad"), use_container_width=True)
         else:
             st.info(f"No hay pallets registrados para **{periodo_sel}** | Turno: **{turno_sel}** | Semana: **{semana_sel}** | Día: **{dia_sel}**.")
-
-
-# ==============================================================================
-# SECCIÓN PRIVADA 2: HOJA DE REGISTROS (VISTA TIPO EXCEL / GOOGLE SHEETS)
-# ==============================================================================
-elif modo_app == "Hoja de Registros":
-    st.subheader("🔐 Hoja de Registros")
-
-    DURACION_HOJA_SEG = 5 * 60  # 5 minutos
-
-    if "acceso_hoja_ok" not in st.session_state:
-        st.session_state.acceso_hoja_ok = False
-    if "expira_hoja_en" not in st.session_state:
-        st.session_state.expira_hoja_en = None
-
-    if st.session_state.acceso_hoja_ok and st.session_state.expira_hoja_en is not None:
-        if time.time() > st.session_state.expira_hoja_en:
-            st.session_state.acceso_hoja_ok = False
-            st.session_state.expira_hoja_en = None
-            st.warning("⏱️ La sesión de **Hoja de Registros** ha caducado tras 5 minutos. Vuelve a introducir la contraseña.")
-
-    clave_hoja_correcta = st.secrets.get("CLAVE_HOJA_REGISTROS", "AzentisLared2027")
-
-    if not st.session_state.acceso_hoja_ok:
-        with st.form("form_login_hoja_registros"):
-            st.write("Introduce la contraseña para acceder a la **Hoja de Registros**:")
-            clave_hoja_ingresada = st.text_input("Contraseña", type="password", placeholder="Escribe la contraseña...")
-            entrar_hoja_btn = st.form_submit_button("Desbloquear")
-            if entrar_hoja_btn:
-                if clave_hoja_ingresada == clave_hoja_correcta:
-                    st.session_state.acceso_hoja_ok = True
-                    st.session_state.expira_hoja_en = time.time() + DURACION_HOJA_SEG
-                    st.rerun()
-                else:
-                    st.error("❌ Contraseña incorrecta.")
-    else:
-        segundos_rest = max(0, int(st.session_state.expira_hoja_en - time.time()))
-        mins_r = segundos_rest // 60
-        segs_r = segundos_rest % 60
-
-        col_h_info, col_h_ref, col_h_lock = st.columns([0.56, 0.24, 0.20])
-        with col_h_info:
-            st.caption(f"🔓 Sesión activa • Bloqueo automático en **{mins_r}:{segs_r:02d}**")
-        with col_h_ref:
-            forzar_reload = st.button("🔄 Actualizar", key="btn_reload_hoja_registros")
-        with col_h_lock:
-            if st.button("🔒 Bloquear", key="btn_lock_hoja_registros"):
-                st.session_state.acceso_hoja_ok = False
-                st.session_state.expira_hoja_en = None
-                st.rerun()
-
-        catalogo_hojas = {
-            "Control Lanzaderas": ("df_registros", cargar_registros_lanzaderas),
-            "Cargas de Cliente": ("df_clientes", cargar_registros_clientes),
-            "Producción": ("df_produccion", cargar_registros_produccion),
-            "Reubicaciones, Compactaciones y NCT's": ("df_reub", cargar_registros_reub),
-            "Preparación Cargas": ("df_prep_cargas", cargar_registros_prep_cargas),
-            "Archivos del Turno": ("df_archivos_turno", cargar_registros_archivos_turno),
-        }
-
-        hoja_elegida = st.selectbox(
-            "Selecciona la pestaña / tabla a visualizar:",
-            list(catalogo_hojas.keys()),
-            key="sel_hoja_registros_tabla"
-        )
-
-        clave_state, fn_cargar = catalogo_hojas[hoja_elegida]
-        if forzar_reload or st.session_state.get(clave_state) is None:
-            with st.spinner(f"Cargando datos de {hoja_elegida}..."):
-                st.session_state[clave_state] = fn_cargar(forzar_refresco=forzar_reload)
-
-        df_hoja = st.session_state.get(clave_state)
-        if df_hoja is None:
-            df_hoja = pd.DataFrame()
-
-        if df_hoja.empty:
-            st.info(f"No hay registros cargados en **{hoja_elegida}**.")
-        else:
-            col_busq, col_modo_ed = st.columns([0.65, 0.35])
-            with col_busq:
-                texto_filtro = st.text_input(
-                    "Buscar en cualquier columna",
-                    placeholder="Ej: matrícula, carretillero, fecha, albarán...",
-                    key="txt_filtro_hoja_registros"
-                ).strip()
-            with col_modo_ed:
-                modo_edicion = st.toggle("Modo edición tipo hoja", value=True, key="toggle_edicion_hoja_registros")
-
-            df_filtrado = df_hoja.copy()
-            if texto_filtro:
-                mascara = df_filtrado.apply(
-                    lambda col: col.astype(str).str.contains(texto_filtro, case=False, na=False)
-                ).any(axis=1)
-                df_filtrado = df_filtrado[mascara]
-
-            m1, m2, m3 = st.columns(3)
-            m1.metric("Filas mostradas", len(df_filtrado))
-            m2.metric("Total en hoja", len(df_hoja))
-            m3.metric("Columnas", len(df_filtrado.columns))
-
-            st.caption("Consejo: puedes ordenar por columna haciendo clic en su encabezado, editar celdas directamente o añadir/borrar filas si activas el modo edición.")
-
-            if modo_edicion:
-                df_editado = st.data_editor(
-                    df_filtrado,
-                    use_container_width=True,
-                    num_rows="dynamic",
-                    hide_index=False,
-                    key=f"editor_hoja_{hoja_elegida}"
-                )
-            else:
-                df_editado = df_filtrado
-                st.dataframe(df_filtrado, use_container_width=True)
-
-            st.divider()
-            col_exp1, col_exp2 = st.columns(2)
-            with col_exp1:
-                csv_bytes = df_editado.to_csv(index=False).encode("utf-8-sig")
-                st.download_button(
-                    label="⬇️ Descargar vista actual en CSV (Excel)",
-                    data=csv_bytes,
-                    file_name=f"{hoja_elegida.lower().replace(' ', '_')}_{fecha_hoy_local}.csv",
-                    mime="text/csv",
-                    key="btn_descargar_csv_hoja"
-                )
-            with col_exp2:
-                st.info("💡 Los cambios en el editor de tabla son locales en esta vista; para persistirlos en MongoDB/Sheets conectaremos el endpoint de guardado cuando quieras.")
