@@ -131,7 +131,7 @@ with col_titulo:
 st.divider()
 
 # --- CONFIGURACIÓN DE URL DE APPS SCRIPT ---
-WEB_APP_URL = "https://script.google.com/macros/s/AKfycbyP9cpZSNJdUfEWATW0gIfot-Mg_9_wDy_LZeYY52Ln-kkrWHlQ4PhbLg1iHRcJQncj5Q/exec"
+WEB_APP_URL = "https://script.google.com/macros/s/AKfycbzIsNHmVQ6XNPreKBNWmX61ygnu9k457FQ-dcrH6Fghr_0hYVft5ejwqpBQMfHRqdtH/exec"
 
 # LISTA BASE FIJA DE CARRETILLEROS
 CARRETILLEROS_BASE = [
