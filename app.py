@@ -8,7 +8,8 @@ from PIL import Image
 import io
 import base64
 
-# --- FUNCIÓN PARA CONVERTIR IMÁGENES A BASE64 ---
+# --- FUNCIÓN PARA CONVERTIR IMÁGENES A BASE64 (CACHEADA) ---
+@st.cache_data(show_spinner=False)
 def convertir_imagen_a_base64(ruta_imagen):
     try:
         with Image.open(ruta_imagen) as img:
@@ -206,7 +207,7 @@ def procesar_filas_hoja(raw_rows, cols_esperadas):
     return pd.DataFrame(datos_validos, columns=cols_esperadas)
 
 @st.cache_data(ttl=120, show_spinner=False)
-def leer_hoja_cacheada(action_name, cols_esperadas):
+def leer_hoja_cacheada(action_name, cols_esperadas, version_token=0):
     try:
         response = post_apps_script({"action": action_name}, max_reintentos=1, timeout_seg=20, usar_nocache=True)
         if response.status_code == 200:
@@ -215,10 +216,21 @@ def leer_hoja_cacheada(action_name, cols_esperadas):
         pass
     return pd.DataFrame(columns=cols_esperadas)
 
+if "cache_version_hojas" not in st.session_state:
+    st.session_state.cache_version_hojas = {
+        "leer": 0,
+        "leer_clientes": 0,
+        "leer_produccion": 0,
+        "leer_reub": 0,
+        "leer_prep_cargas": 0,
+        "leer_archivos_turno": 0,
+    }
+
 def leer_hoja_segura(action_name, cols_esperadas, forzar_refresco=False):
     if forzar_refresco:
-        leer_hoja_cacheada.clear()
-    return leer_hoja_cacheada(action_name, tuple(cols_esperadas))
+        st.session_state.cache_version_hojas[action_name] = st.session_state.cache_version_hojas.get(action_name, 0) + 1
+    v_tok = st.session_state.cache_version_hojas.get(action_name, 0)
+    return leer_hoja_cacheada(action_name, tuple(cols_esperadas), version_token=v_tok)
 
 def cargar_registros_lanzaderas(forzar_refresco=False):
     return leer_hoja_segura("leer", COLS_NECESARIAS_LANZADERAS, forzar_refresco=forzar_refresco)
@@ -328,15 +340,6 @@ def _hora_a_min_operativos(texto_hora):
     except Exception:
         return None
 
-def _duracion_min(ini_str, fin_str):
-    m_ini = _hora_a_min_operativos(ini_str)
-    m_fin = _hora_a_min_operativos(fin_str)
-    if m_ini is None or m_fin is None:
-        return 0
-    if m_fin < m_ini:
-        m_fin += 24 * 60
-    return max(0, m_fin - m_ini)
-
 def _separar_carretilleros(valor):
     if not valor:
         return []
@@ -378,16 +381,30 @@ def _sumar_a_matriz(matriz, actividad, carretilleros, minutos):
         matriz.setdefault(actividad, {})
         matriz[actividad][carr] = matriz[actividad].get(carr, 0.0) + horas
 
+def _filtrar_df_periodo_turno(df, periodo_sel, turno_sel):
+    if df is None or df.empty or "Fecha Registro" not in df.columns:
+        return []
+    filas_ok = []
+    for idx, row in df.iterrows():
+        f_str = str(row.get("Fecha Registro", "") or "").strip()
+        if _extraer_mes_anio(f_str) != periodo_sel:
+            continue
+        t_str = str(row.get("Turno", "") or "").strip()
+        if turno_sel != "Todos" and t_str != turno_sel:
+            continue
+        filas_ok.append((idx, row))
+    return filas_ok
+
 def calcular_matriz_mensual_horas(
     periodo_sel,
     turno_sel,
     semana_sel,
     dia_sel,
-    df_lanz,
-    df_cli,
-    df_prod,
-    df_reub,
-    df_prep
+    filas_lanz,
+    filas_cli,
+    filas_prod,
+    filas_reub,
+    filas_prep
 ):
     actividades_orden = [
         "Muelles",
@@ -398,23 +415,17 @@ def calcular_matriz_mensual_horas(
     ]
     matriz = {act: {} for act in actividades_orden}
 
-    def pasa_filtro_fila(row):
-        f_str = str(row.get("Fecha Registro", "") or "").strip()
-        t_str = str(row.get("Turno", "") or "").strip()
-        if _extraer_mes_anio(f_str) != periodo_sel:
-            return False
-        if turno_sel != "Todos" and t_str != turno_sel:
-            return False
+    def pasa_sem_dia(row):
         if semana_sel != "Todas" and _obtener_semana_registro(row) != str(semana_sel).strip():
             return False
         if dia_sel != "Todos" and _obtener_dia_registro(row) != str(dia_sel).strip():
             return False
         return True
 
-    if df_lanz is not None and not df_lanz.empty:
+    if filas_lanz:
         eventos_lanz = []
-        for idx, row in df_lanz.iterrows():
-            if not pasa_filtro_fila(row):
+        for idx, row in filas_lanz:
+            if not pasa_sem_dia(row):
                 continue
             f_str = str(row.get("Fecha Registro", "") or "").strip()
             t_str = str(row.get("Turno", "") or "").strip()
@@ -443,7 +454,7 @@ def calcular_matriz_mensual_horas(
             clave = (ev["fecha"], ev["turno"], ev["matricula"])
             grupos.setdefault(clave, []).append(ev)
 
-        for clave, lista_ev in grupos.items():
+        for _, lista_ev in grupos.items():
             lista_ev.sort(key=lambda x: (x["min_ini"] if x["min_ini"] is not None else 999999, x["orden_orig"]))
             usados = [False] * len(lista_ev)
 
@@ -477,70 +488,68 @@ def calcular_matriz_mensual_horas(
                     dur = max(0, ev["min_fin"] - ev["min_ini"])
                     _sumar_a_matriz(matriz, "Muelles", ev["carrs"], dur)
 
-    if df_cli is not None and not df_cli.empty:
-        for _, row in df_cli.iterrows():
-            if not pasa_filtro_fila(row):
-                continue
-            dur = _duracion_min(row.get("H. Picada", ""), row.get("Hora Fin", ""))
-            carrs = _separar_carretilleros(row.get("Carretillero", ""))
-            _sumar_a_matriz(matriz, "Muelles", carrs, dur)
+    for _, row in filas_cli:
+        if not pasa_sem_dia(row):
+            continue
+        m_ini = _hora_a_min_operativos(row.get("H. Picada", ""))
+        m_fin = _hora_a_min_operativos(row.get("Hora Fin", ""))
+        dur = 0
+        if m_ini is not None and m_fin is not None:
+            if m_fin < m_ini:
+                m_fin += 24 * 60
+            dur = max(0, m_fin - m_ini)
+        carrs = _separar_carretilleros(row.get("Carretillero", ""))
+        _sumar_a_matriz(matriz, "Muelles", carrs, dur)
 
-    if df_prod is not None and not df_prod.empty:
-        for _, row in df_prod.iterrows():
-            if not pasa_filtro_fila(row):
-                continue
-            try:
-                t_maq = float(row.get("Tiempo Maquilado", 0) or 0)
-            except Exception:
-                t_maq = 0.0
-            try:
-                t_cheq = float(row.get("Tiempo Chequeo", 0) or 0)
-            except Exception:
-                t_cheq = 0.0
-            carrs = _separar_carretilleros(row.get("Carretillero", ""))
-            _sumar_a_matriz(matriz, "Producción", carrs, t_maq + t_cheq)
+    for _, row in filas_prod:
+        if not pasa_sem_dia(row):
+            continue
+        try:
+            t_maq = float(row.get("Tiempo Maquilado", 0) or 0)
+        except Exception:
+            t_maq = 0.0
+        try:
+            t_cheq = float(row.get("Tiempo Chequeo", 0) or 0)
+        except Exception:
+            t_cheq = 0.0
+        carrs = _separar_carretilleros(row.get("Carretillero", ""))
+        _sumar_a_matriz(matriz, "Producción", carrs, t_maq + t_cheq)
 
-    if df_reub is not None and not df_reub.empty:
-        for _, row in df_reub.iterrows():
-            if not pasa_filtro_fila(row):
-                continue
+    for _, row in filas_reub:
+        if not pasa_sem_dia(row):
+            continue
+        try:
+            t_comp = float(row.get("Tiempo Compact", 0) or 0)
+        except Exception:
+            t_comp = 0.0
+        _sumar_a_matriz(matriz, "Compactaciones", _separar_carretilleros(row.get("Carretillero C.", "")), t_comp)
 
-            try:
-                t_comp = float(row.get("Tiempo Compact", 0) or 0)
-            except Exception:
-                t_comp = 0.0
-            carrs_comp = _separar_carretilleros(row.get("Carretillero C.", ""))
-            _sumar_a_matriz(matriz, "Compactaciones", carrs_comp, t_comp)
+        try:
+            t_nct = float(row.get("Tiempo NCT", 0) or 0)
+        except Exception:
+            t_nct = 0.0
+        _sumar_a_matriz(matriz, "NCT's", _separar_carretilleros(row.get("Carretillero NCT", "")), t_nct)
 
-            try:
-                t_nct = float(row.get("Tiempo NCT", 0) or 0)
-            except Exception:
-                t_nct = 0.0
-            carrs_nct = _separar_carretilleros(row.get("Carretillero NCT", ""))
-            _sumar_a_matriz(matriz, "NCT's", carrs_nct, t_nct)
+    for _, row in filas_prep:
+        if not pasa_sem_dia(row):
+            continue
+        try:
+            t_p_cli = float(row.get("Tiempo Prep. Clien", 0) or 0)
+        except Exception:
+            t_p_cli = 0.0
+        _sumar_a_matriz(matriz, "Preparación Cargas", _separar_carretilleros(row.get("Carre Cliente", "")), t_p_cli)
 
-    if df_prep is not None and not df_prep.empty:
-        for _, row in df_prep.iterrows():
-            if not pasa_filtro_fila(row):
-                continue
+        try:
+            t_p_mail = float(row.get("Tiempo Prep. Mail", 0) or 0)
+        except Exception:
+            t_p_mail = 0.0
+        _sumar_a_matriz(matriz, "Preparación Cargas", _separar_carretilleros(row.get("Carre Mailing", "")), t_p_mail)
 
-            try:
-                t_p_cli = float(row.get("Tiempo Prep. Clien", 0) or 0)
-            except Exception:
-                t_p_cli = 0.0
-            _sumar_a_matriz(matriz, "Preparación Cargas", _separar_carretilleros(row.get("Carre Cliente", "")), t_p_cli)
-
-            try:
-                t_p_mail = float(row.get("Tiempo Prep. Mail", 0) or 0)
-            except Exception:
-                t_p_mail = 0.0
-            _sumar_a_matriz(matriz, "Preparación Cargas", _separar_carretilleros(row.get("Carre Mailing", "")), t_p_mail)
-
-            try:
-                t_p_pers = float(row.get("Tiempo Prep. Persán", 0) or 0)
-            except Exception:
-                t_p_pers = 0.0
-            _sumar_a_matriz(matriz, "Preparación Cargas", _separar_carretilleros(row.get("Carre Persán", "")), t_p_pers)
+        try:
+            t_p_pers = float(row.get("Tiempo Prep. Persán", 0) or 0)
+        except Exception:
+            t_p_pers = 0.0
+        _sumar_a_matriz(matriz, "Preparación Cargas", _separar_carretilleros(row.get("Carre Persán", "")), t_p_pers)
 
     todos_carrs = sorted(list(dict.fromkeys(
         obtener_lista_carretilleros() + [
@@ -914,9 +923,10 @@ if modo_app == "Control Lanzaderas":
                     st.session_state.df_registros = cargar_registros_lanzaderas(forzar_refresco=True)
                     st.session_state.scroll_top = True
                     st.session_state.guardando_registro = False
-                    st.query_params["recarga"] = str(time.time())
-                    time.sleep(0.5)
                     st.rerun()
+                else:
+                    st.session_state.guardando_registro = False
+                    st.error(f"❌ Error al conectar con Google Sheets: {response.text}")
             except Exception as e:
                 st.session_state.guardando_registro = False
                 st.error(f"❌ Error: {e}")
@@ -1080,9 +1090,10 @@ elif modo_app == "Cargas de Cliente":
                     st.session_state.df_clientes = cargar_registros_clientes(forzar_refresco=True)
                     st.session_state.scroll_top = True
                     st.session_state.guardando_registro = False
-                    st.query_params["recarga"] = str(time.time())
-                    time.sleep(0.5)
                     st.rerun()
+                else:
+                    st.session_state.guardando_registro = False
+                    st.error(f"❌ Error al conectar con Google Sheets: {response.text}")
             except Exception as e:
                 st.session_state.guardando_registro = False
                 st.error(f"❌ Error: {e}")
@@ -1204,8 +1215,6 @@ elif modo_app == "Producción":
                     st.session_state.df_produccion = cargar_registros_produccion(forzar_refresco=True)
                     st.session_state.scroll_top = True
                     st.session_state.guardando_registro = False
-                    st.query_params["recarga"] = str(time.time())
-                    time.sleep(0.5)
                     st.rerun()
                 else:
                     st.session_state.guardando_registro = False
@@ -1421,8 +1430,6 @@ elif modo_app == "Reubicaciones, Compactaciones y NCT's":
                         st.session_state.df_reub = cargar_registros_reub(forzar_refresco=True)
                         st.session_state.scroll_top = True
                         st.session_state.guardando_registro = False
-                        st.query_params["recarga"] = str(time.time())
-                        time.sleep(0.5)
                         st.rerun()
                     else:
                         st.session_state.guardando_registro = False
@@ -1610,8 +1617,6 @@ elif modo_app == "Preparación Cargas":
                         st.session_state.df_prep_cargas = cargar_registros_prep_cargas(forzar_refresco=True)
                         st.session_state.scroll_top = True
                         st.session_state.guardando_registro = False
-                        st.query_params["recarga"] = str(time.time())
-                        time.sleep(0.5)
                         st.rerun()
                     else:
                         st.session_state.guardando_registro = False
@@ -1724,8 +1729,6 @@ elif modo_app == "Archivos del Turno":
                             st.session_state.df_archivos_turno = cargar_registros_archivos_turno(forzar_refresco=True)
                             st.session_state.scroll_top = True
                             st.session_state.guardando_registro = False
-                            st.query_params["recarga"] = str(time.time())
-                            time.sleep(0.5)
                             st.rerun()
                         else:
                             st.session_state.guardando_registro = False
@@ -1839,42 +1842,28 @@ elif modo_app == "Registro de Horas":
         with col_f2:
             turno_sel = st.selectbox("Turno", ["Todos", "Mañana", "Tarde", "Noche"])
 
-        semanas_set = set()
-        for df_tmp in dfs_fuente:
-            if df_tmp is not None and not df_tmp.empty and "Fecha Registro" in df_tmp.columns:
-                for _, row in df_tmp.iterrows():
-                    f_val = str(row.get("Fecha Registro", "") or "").strip()
-                    t_val = str(row.get("Turno", "") or "").strip()
-                    if _extraer_mes_anio(f_val) != periodo_sel:
-                        continue
-                    if turno_sel != "Todos" and t_val != turno_sel:
-                        continue
-                    sem_v = _obtener_semana_registro(row)
-                    if sem_v:
-                        semanas_set.add(sem_v)
+        filas_lanz_pt = _filtrar_df_periodo_turno(st.session_state.df_registros, periodo_sel, turno_sel)
+        filas_cli_pt = _filtrar_df_periodo_turno(st.session_state.df_clientes, periodo_sel, turno_sel)
+        filas_prod_pt = _filtrar_df_periodo_turno(st.session_state.df_produccion, periodo_sel, turno_sel)
+        filas_reub_pt = _filtrar_df_periodo_turno(st.session_state.df_reub, periodo_sel, turno_sel)
+        filas_prep_pt = _filtrar_df_periodo_turno(st.session_state.df_prep_cargas, periodo_sel, turno_sel)
+        todas_filas_pt = filas_lanz_pt + filas_cli_pt + filas_prod_pt + filas_reub_pt + filas_prep_pt
 
+        semanas_set = {
+            sem_v for _, row in todas_filas_pt
+            for sem_v in [_obtener_semana_registro(row)] if sem_v
+        }
         semanas_lista = ["Todas"] + sorted(list(semanas_set), key=lambda x: (not x.isdigit(), int(x) if x.isdigit() else 0, x))
 
         col_f3, col_f4 = st.columns(2)
         with col_f3:
             semana_sel = st.selectbox("Semana", semanas_lista)
 
-        dias_filtrados_set = set()
-        for df_tmp in dfs_fuente:
-            if df_tmp is not None and not df_tmp.empty and "Fecha Registro" in df_tmp.columns:
-                for _, row in df_tmp.iterrows():
-                    f_val = str(row.get("Fecha Registro", "") or "").strip()
-                    t_val = str(row.get("Turno", "") or "").strip()
-                    if _extraer_mes_anio(f_val) != periodo_sel:
-                        continue
-                    if turno_sel != "Todos" and t_val != turno_sel:
-                        continue
-                    if semana_sel != "Todas" and _obtener_semana_registro(row) != str(semana_sel).strip():
-                        continue
-                    dia_v = _obtener_dia_registro(row)
-                    if dia_v:
-                        dias_filtrados_set.add(dia_v)
-
+        dias_filtrados_set = {
+            dia_v for _, row in todas_filas_pt
+            if semana_sel == "Todas" or _obtener_semana_registro(row) == str(semana_sel).strip()
+            for dia_v in [_obtener_dia_registro(row)] if dia_v
+        }
         dias_lista = ["Todos"] + sorted(list(dias_filtrados_set))
         with col_f4:
             dia_sel = st.selectbox("Día", dias_lista)
@@ -1886,11 +1875,11 @@ elif modo_app == "Registro de Horas":
             turno_sel,
             semana_sel,
             dia_sel,
-            st.session_state.df_registros,
-            st.session_state.df_clientes,
-            st.session_state.df_produccion,
-            st.session_state.df_reub,
-            st.session_state.df_prep_cargas
+            filas_lanz_pt,
+            filas_cli_pt,
+            filas_prod_pt,
+            filas_reub_pt,
+            filas_prep_pt
         )
 
         if not df_matriz.empty and len(df_matriz.columns) > 1:
