@@ -175,6 +175,9 @@ COLS_NECESARIAS_ARCHIVOS_TURNO = [
     "Fecha Registro", "Mes", "Dia", "Semana", "Turno", "Archivo Reub.", "Archivo Comp."
 ]
 
+zona_espana = timezone(timedelta(hours=1))
+fecha_hoy_local = datetime.now(zona_espana).date()
+
 # --- PETICIONES HTTP ROBUSTAS CON TIMEOUT Y REINTENTOS ---
 def post_apps_script(payload, max_reintentos=2, timeout_seg=25, usar_nocache=False):
     url = f"{WEB_APP_URL}?nocache={time.time()}" if usar_nocache else WEB_APP_URL
@@ -271,9 +274,6 @@ for _sec_key in [
 if "guardando_registro" not in st.session_state:
     st.session_state.guardando_registro = False
 
-zona_espana = timezone(timedelta(hours=1))
-fecha_hoy_local = datetime.now(zona_espana).date() if hasattr(datetime, 'now') else datetime.now().date()
-
 def calcular_turno(hora, minuto):
     total_minutos = (hora * 60) + minuto
     if 360 <= total_minutos <= 835: return "Mañana"
@@ -310,16 +310,49 @@ if "carretilleros_extra" not in st.session_state: st.session_state.carretilleros
 def obtener_lista_carretilleros():
     lista = list(CARRETILLEROS_BASE)
     for c in st.session_state.carretilleros_extra:
-        if c not in lista: lista.append(c)
+        c_limpio = str(c).strip()
+        if c_limpio and c_limpio not in lista:
+            lista.append(c_limpio)
     return sorted(lista)
 
 # ==============================================================================
-# FUNCIONES PARA REGISTRO DE HORAS (HORAS DECIMALES)
+# FUNCIONES PARA REGISTRO DE HORAS Y PALLETS POR TURNO
 # ==============================================================================
 MESES_ES = [
     "Enero", "Febrero", "Marzo", "Abril", "Mayo", "Junio",
     "Julio", "Agosto", "Septiembre", "Octubre", "Noviembre", "Diciembre"
 ]
+
+def _parsear_fecha_segura(fecha_val):
+    if fecha_val is None:
+        return None
+    if isinstance(fecha_val, datetime):
+        dt = fecha_val
+        if dt.tzinfo is not None:
+            dt = dt.astimezone(zona_espana)
+        return dt.date()
+    s = str(fecha_val).strip()
+    if not s:
+        return None
+
+    # Si viene con hora / ISO / Z (ej: 2026-12-10T23:00:00.000Z)
+    if "T" in s or (" " in s and ":" in s):
+        try:
+            s_iso = s.replace("Z", "+00:00")
+            dt = datetime.fromisoformat(s_iso)
+            if dt.tzinfo is not None:
+                dt = dt.astimezone(zona_espana)
+            return dt.date()
+        except Exception:
+            pass
+
+    parte_fecha = s.split(" ")[0].split("T")[0].strip()
+    for fmt in ("%Y-%m-%d", "%d/%m/%Y", "%d-%m-%Y"):
+        try:
+            return datetime.strptime(parte_fecha, fmt).date()
+        except Exception:
+            continue
+    return None
 
 def _hora_a_min_operativos(texto_hora):
     if not texto_hora:
@@ -343,77 +376,120 @@ def _hora_a_min_operativos(texto_hora):
 def _separar_carretilleros(valor):
     if not valor:
         return []
-    return [c.strip() for c in str(valor).split(",") if c and c.strip()]
+    vistos = []
+    for c in str(valor).split(","):
+        nombre = c.strip()
+        if nombre and nombre not in vistos:
+            vistos.append(nombre)
+    return vistos
 
-def _extraer_mes_anio(fecha_str):
-    s = str(fecha_str).strip()
-    if len(s) >= 7 and "-" in s:
-        try:
-            partes = s.split("-")
-            anio = int(partes[0])
-            mes_num = int(partes[1])
-            if 1 <= mes_num <= 12:
-                return f"{MESES_ES[mes_num - 1]} {anio}"
-        except Exception:
-            pass
-    return ""
+def _a_numero(valor):
+    if valor is None or valor == "":
+        return 0.0
+    try:
+        s = str(valor).replace(",", ".").strip()
+        return float(s) if s else 0.0
+    except Exception:
+        return 0.0
+
+def _extraer_mes_anio(fecha_val):
+    dt = _parsear_fecha_segura(fecha_val)
+    if not dt:
+        return ""
+    return f"{MESES_ES[dt.month - 1]} {dt.year}"
 
 def _obtener_semana_registro(row):
     sem_col = str(row.get("Semana", "") or "").strip()
     if sem_col:
         return sem_col
-    f_str = str(row.get("Fecha Registro", "") or "").strip()
-    try:
-        dt = datetime.strptime(f_str[:10], "%Y-%m-%d").date()
-        return str(dt.isocalendar().week)
-    except Exception:
-        return ""
+    dt = _parsear_fecha_segura(row.get("Fecha Registro", ""))
+    return str(dt.isocalendar().week) if dt else ""
 
 def _obtener_dia_registro(row):
-    f_str = str(row.get("Fecha Registro", "") or "").strip()
-    return f_str[:10] if len(f_str) >= 10 else f_str
+    dt = _parsear_fecha_segura(row.get("Fecha Registro", ""))
+    return dt.strftime("%Y-%m-%d") if dt else ""
 
-def _sumar_a_matriz(matriz, actividad, carretilleros, minutos):
-    if minutos <= 0 or not carretilleros:
+def _sumar_a_matriz(matriz, actividad, carretilleros, cantidad, dividir_entre_carrs=False):
+    if cantidad <= 0 or not carretilleros:
         return
-    horas = minutos / 60.0
+    parte = (cantidad / len(carretilleros)) if dividir_entre_carrs else cantidad
     for carr in carretilleros:
         matriz.setdefault(actividad, {})
-        matriz[actividad][carr] = matriz[actividad].get(carr, 0.0) + horas
+        matriz[actividad][carr] = matriz[actividad].get(carr, 0.0) + parte
 
 def _filtrar_df_periodo_turno(df, periodo_sel, turno_sel):
     if df is None or df.empty or "Fecha Registro" not in df.columns:
         return []
     filas_ok = []
     for idx, row in df.iterrows():
-        f_str = str(row.get("Fecha Registro", "") or "").strip()
-        if _extraer_mes_anio(f_str) != periodo_sel:
+        f_val = row.get("Fecha Registro", "")
+        if _extraer_mes_anio(f_val) != periodo_sel:
             continue
         t_str = str(row.get("Turno", "") or "").strip()
-        if turno_sel != "Todos" and t_str != turno_sel:
+        if turno_sel != "Todos" and t_str.lower() != str(turno_sel).strip().lower():
             continue
         filas_ok.append((idx, row))
     return filas_ok
 
-def calcular_matriz_mensual_horas(
-    periodo_sel,
-    turno_sel,
+def _construir_tabla_pivote(actividades_orden, matriz, etiqueta_total, lista_base_carrs, decimales=2):
+    todos_carrs = sorted(list(dict.fromkeys(
+        list(lista_base_carrs) + [
+            c for act_dict in matriz.values() for c in act_dict.keys()
+        ]
+    )))
+
+    filas_df = []
+    for act in actividades_orden:
+        fila = {"Actividad": act}
+        for c in todos_carrs:
+            val = matriz.get(act, {}).get(c, 0.0)
+            fila[c] = round(val, decimales) if decimales > 0 else int(round(val))
+        filas_df.append(fila)
+
+    df_res = pd.DataFrame(filas_df)
+    if not df_res.empty and todos_carrs:
+        df_res = df_res[["Actividad"] + todos_carrs]
+        if decimales > 0:
+            df_res[etiqueta_total] = df_res.drop(columns=["Actividad"]).sum(axis=1).round(decimales)
+            fila_totales = {"Actividad": etiqueta_total}
+            for col in df_res.columns:
+                if col != "Actividad":
+                    fila_totales[col] = round(df_res[col].sum(), decimales)
+        else:
+            df_res[etiqueta_total] = df_res.drop(columns=["Actividad"]).sum(axis=1).round().astype(int)
+            fila_totales = {"Actividad": etiqueta_total}
+            for col in df_res.columns:
+                if col != "Actividad":
+                    fila_totales[col] = int(round(df_res[col].sum()))
+        df_res = pd.concat([df_res, pd.DataFrame([fila_totales])], ignore_index=True)
+
+    return df_res
+
+def calcular_matrices_mensuales(
     semana_sel,
     dia_sel,
     filas_lanz,
     filas_cli,
     filas_prod,
     filas_reub,
-    filas_prep
+    filas_prep,
+    lista_base_carrs
 ):
-    actividades_orden = [
+    actividades_horas = [
         "Muelles",
         "Producción",
         "Compactaciones",
         "NCT's",
         "Preparación Cargas"
     ]
-    matriz = {act: {} for act in actividades_orden}
+    actividades_pallets = [
+        "Muelles (Lanzaderas y Clientes)",
+        "Producción (Maquilado + Chequeo)",
+        "Reubicaciones"
+    ]
+
+    matriz_horas = {act: {} for act in actividades_horas}
+    matriz_pallets = {act: {} for act in actividades_pallets}
 
     def pasa_sem_dia(row):
         if semana_sel != "Todas" and _obtener_semana_registro(row) != str(semana_sel).strip():
@@ -422,18 +498,24 @@ def calcular_matriz_mensual_horas(
             return False
         return True
 
+    # 1. Lanzaderas (Horas + Pallets divididos entre carretilleros de la operación)
     if filas_lanz:
         eventos_lanz = []
         for idx, row in filas_lanz:
             if not pasa_sem_dia(row):
                 continue
-            f_str = str(row.get("Fecha Registro", "") or "").strip()
+            f_str = _obtener_dia_registro(row)
             t_str = str(row.get("Turno", "") or "").strip()
             mat = str(row.get("Matrícula", "") or "").strip().upper()
             op = str(row.get("Operación", "") or "").strip()
+            op_norm = op.lower()
             h_ini = str(row.get("Hora Inicio", "") or "").strip()
             h_fin = str(row.get("Hora Fin", "") or "").strip()
             carrs = _separar_carretilleros(row.get("Carretillero", ""))
+            pallets = _a_numero(row.get("Pallets", 0))
+
+            _sumar_a_matriz(matriz_pallets, "Muelles (Lanzaderas y Clientes)", carrs, pallets, dividir_entre_carrs=True)
+
             min_ini = _hora_a_min_operativos(h_ini)
             min_fin = _hora_a_min_operativos(h_fin)
             if min_ini is not None and min_fin is not None and min_fin < min_ini:
@@ -443,7 +525,7 @@ def calcular_matriz_mensual_horas(
                 "fecha": f_str,
                 "turno": t_str,
                 "matricula": mat,
-                "op": op,
+                "op_norm": op_norm,
                 "min_ini": min_ini,
                 "min_fin": min_fin,
                 "carrs": carrs
@@ -462,11 +544,11 @@ def calcular_matriz_mensual_horas(
                 if usados[i] or ev["min_ini"] is None or ev["min_fin"] is None:
                     continue
 
-                if ev["op"] == "Descarga":
+                if ev["op_norm"] == "descarga":
                     idx_carga_match = None
                     for j in range(i + 1, len(lista_ev)):
                         cand = lista_ev[j]
-                        if not usados[j] and cand["op"] == "Carga" and cand["min_ini"] is not None and cand["min_fin"] is not None:
+                        if not usados[j] and cand["op_norm"] == "carga" and cand["min_ini"] is not None and cand["min_fin"] is not None:
                             if 0 <= (cand["min_ini"] - ev["min_fin"]) <= 90:
                                 idx_carga_match = j
                                 break
@@ -475,106 +557,80 @@ def calcular_matriz_mensual_horas(
                         carga_ev = lista_ev[idx_carga_match]
                         usados[i] = True
                         usados[idx_carga_match] = True
-                        dur = max(0, carga_ev["min_fin"] - ev["min_ini"])
+                        dur_horas = max(0, carga_ev["min_fin"] - ev["min_ini"]) / 60.0
                         carrs_combinados = list(dict.fromkeys(ev["carrs"] + carga_ev["carrs"]))
-                        _sumar_a_matriz(matriz, "Muelles", carrs_combinados, dur)
+                        _sumar_a_matriz(matriz_horas, "Muelles", carrs_combinados, dur_horas, dividir_entre_carrs=False)
                     else:
                         usados[i] = True
-                        dur = max(0, ev["min_fin"] - ev["min_ini"])
-                        _sumar_a_matriz(matriz, "Muelles", ev["carrs"], dur)
+                        dur_horas = max(0, ev["min_fin"] - ev["min_ini"]) / 60.0
+                        _sumar_a_matriz(matriz_horas, "Muelles", ev["carrs"], dur_horas, dividir_entre_carrs=False)
 
-                elif ev["op"] == "Carga":
+                elif ev["op_norm"] == "carga":
                     usados[i] = True
-                    dur = max(0, ev["min_fin"] - ev["min_ini"])
-                    _sumar_a_matriz(matriz, "Muelles", ev["carrs"], dur)
+                    dur_horas = max(0, ev["min_fin"] - ev["min_ini"]) / 60.0
+                    _sumar_a_matriz(matriz_horas, "Muelles", ev["carrs"], dur_horas, dividir_entre_carrs=False)
 
+    # 2. Clientes (Horas + Pallets divididos entre carretilleros)
     for _, row in filas_cli:
         if not pasa_sem_dia(row):
             continue
+        carrs = _separar_carretilleros(row.get("Carretillero", ""))
+        pallets_cli = _a_numero(row.get("Pallets", 0))
+        _sumar_a_matriz(matriz_pallets, "Muelles (Lanzaderas y Clientes)", carrs, pallets_cli, dividir_entre_carrs=True)
+
         m_ini = _hora_a_min_operativos(row.get("H. Picada", ""))
         m_fin = _hora_a_min_operativos(row.get("Hora Fin", ""))
-        dur = 0
         if m_ini is not None and m_fin is not None:
             if m_fin < m_ini:
                 m_fin += 24 * 60
-            dur = max(0, m_fin - m_ini)
-        carrs = _separar_carretilleros(row.get("Carretillero", ""))
-        _sumar_a_matriz(matriz, "Muelles", carrs, dur)
+            dur_horas = max(0, m_fin - m_ini) / 60.0
+            _sumar_a_matriz(matriz_horas, "Muelles", carrs, dur_horas, dividir_entre_carrs=False)
 
+    # 3. Producción (Horas + Pallets divididos entre carretilleros)
     for _, row in filas_prod:
         if not pasa_sem_dia(row):
             continue
-        try:
-            t_maq = float(row.get("Tiempo Maquilado", 0) or 0)
-        except Exception:
-            t_maq = 0.0
-        try:
-            t_cheq = float(row.get("Tiempo Chequeo", 0) or 0)
-        except Exception:
-            t_cheq = 0.0
         carrs = _separar_carretilleros(row.get("Carretillero", ""))
-        _sumar_a_matriz(matriz, "Producción", carrs, t_maq + t_cheq)
+        t_maq = _a_numero(row.get("Tiempo Maquilado", 0))
+        t_cheq = _a_numero(row.get("Tiempo Chequeo", 0))
+        _sumar_a_matriz(matriz_horas, "Producción", carrs, (t_maq + t_cheq) / 60.0, dividir_entre_carrs=False)
 
+        p_maq = _a_numero(row.get("Pallets Maquilado", 0))
+        p_cheq = _a_numero(row.get("Pallets Chequeo", 0))
+        _sumar_a_matriz(matriz_pallets, "Producción (Maquilado + Chequeo)", carrs, p_maq + p_cheq, dividir_entre_carrs=True)
+
+    # 4. Reubicaciones, Compactaciones y NCT's
     for _, row in filas_reub:
         if not pasa_sem_dia(row):
             continue
-        try:
-            t_comp = float(row.get("Tiempo Compact", 0) or 0)
-        except Exception:
-            t_comp = 0.0
-        _sumar_a_matriz(matriz, "Compactaciones", _separar_carretilleros(row.get("Carretillero C.", "")), t_comp)
+        carrs_reub = _separar_carretilleros(row.get("Carretillero R.", ""))
+        p_reub = _a_numero(row.get("Nº Pallets Reub.", 0))
+        _sumar_a_matriz(matriz_pallets, "Reubicaciones", carrs_reub, p_reub, dividir_entre_carrs=True)
 
-        try:
-            t_nct = float(row.get("Tiempo NCT", 0) or 0)
-        except Exception:
-            t_nct = 0.0
-        _sumar_a_matriz(matriz, "NCT's", _separar_carretilleros(row.get("Carretillero NCT", "")), t_nct)
+        t_comp = _a_numero(row.get("Tiempo Compact", 0))
+        carrs_comp = _separar_carretilleros(row.get("Carretillero C.", ""))
+        _sumar_a_matriz(matriz_horas, "Compactaciones", carrs_comp, t_comp / 60.0, dividir_entre_carrs=False)
 
+        t_nct = _a_numero(row.get("Tiempo NCT", 0))
+        carrs_nct = _separar_carretilleros(row.get("Carretillero NCT", ""))
+        _sumar_a_matriz(matriz_horas, "NCT's", carrs_nct, t_nct / 60.0, dividir_entre_carrs=False)
+
+    # 5. Preparación Cargas (Horas)
     for _, row in filas_prep:
         if not pasa_sem_dia(row):
             continue
-        try:
-            t_p_cli = float(row.get("Tiempo Prep. Clien", 0) or 0)
-        except Exception:
-            t_p_cli = 0.0
-        _sumar_a_matriz(matriz, "Preparación Cargas", _separar_carretilleros(row.get("Carre Cliente", "")), t_p_cli)
+        t_p_cli = _a_numero(row.get("Tiempo Prep. Clien", 0))
+        _sumar_a_matriz(matriz_horas, "Preparación Cargas", _separar_carretilleros(row.get("Carre Cliente", "")), t_p_cli / 60.0, dividir_entre_carrs=False)
 
-        try:
-            t_p_mail = float(row.get("Tiempo Prep. Mail", 0) or 0)
-        except Exception:
-            t_p_mail = 0.0
-        _sumar_a_matriz(matriz, "Preparación Cargas", _separar_carretilleros(row.get("Carre Mailing", "")), t_p_mail)
+        t_p_mail = _a_numero(row.get("Tiempo Prep. Mail", 0))
+        _sumar_a_matriz(matriz_horas, "Preparación Cargas", _separar_carretilleros(row.get("Carre Mailing", "")), t_p_mail / 60.0, dividir_entre_carrs=False)
 
-        try:
-            t_p_pers = float(row.get("Tiempo Prep. Persán", 0) or 0)
-        except Exception:
-            t_p_pers = 0.0
-        _sumar_a_matriz(matriz, "Preparación Cargas", _separar_carretilleros(row.get("Carre Persán", "")), t_p_pers)
+        t_p_pers = _a_numero(row.get("Tiempo Prep. Persán", 0))
+        _sumar_a_matriz(matriz_horas, "Preparación Cargas", _separar_carretilleros(row.get("Carre Persán", "")), t_p_pers / 60.0, dividir_entre_carrs=False)
 
-    todos_carrs = sorted(list(dict.fromkeys(
-        obtener_lista_carretilleros() + [
-            c for act_dict in matriz.values() for c in act_dict.keys()
-        ]
-    )))
-
-    filas_df = []
-    for act in actividades_orden:
-        fila = {"Actividad": act}
-        for c in todos_carrs:
-            fila[c] = round(matriz.get(act, {}).get(c, 0.0), 2)
-        filas_df.append(fila)
-
-    df_res = pd.DataFrame(filas_df)
-    if not df_res.empty and todos_carrs:
-        df_res = df_res[["Actividad"] + todos_carrs]
-        df_res["Total Horas"] = df_res.drop(columns=["Actividad"]).sum(axis=1).round(2)
-        fila_totales = {"Actividad": "Total Horas"}
-        for col in df_res.columns:
-            if col != "Actividad":
-                fila_totales[col] = round(df_res[col].sum(), 2)
-        df_res = pd.concat([df_res, pd.DataFrame([fila_totales])], ignore_index=True)
-
-    return df_res
+    df_horas = _construir_tabla_pivote(actividades_horas, matriz_horas, "Total Horas", lista_base_carrs, decimales=2)
+    df_pallets = _construir_tabla_pivote(actividades_pallets, matriz_pallets, "Total Pallets", lista_base_carrs, decimales=2)
+    return df_horas, df_pallets
 
 # --- NAVEGACIÓN PRINCIPAL ---
 SECCIONES_OPERATIVAS = [
@@ -1350,17 +1406,16 @@ elif modo_app == "Reubicaciones, Compactaciones y NCT's":
         if not activar_reub and not activar_comp and not activar_nct:
             st.warning("⚠️ Marca al menos uno de los tres apartados antes de guardar.")
         else:
-            reub_tiene_datos = activar_reub and (bool(carrs_reub) or int(num_pallets_reub) > 0)
             comp_tiene_datos = activar_comp and (bool(carrs_comp) or int(num_compactaciones) > 0 or minutos_compact_totales > 0)
 
             ncts_validas = []
             errores_reub = []
 
-            if activar_reub and reub_tiene_datos:
+            if activar_reub:
                 if not carrs_reub:
                     errores_reub.append("En Reubicaciones no se ha seleccionado ningún carretillero.")
                 if int(num_pallets_reub) <= 0:
-                    errores_reub.append("En Reubicaciones no se ha indicado el Nº de Pallets (está en 0).")
+                    errores_reub.append("En Reubicaciones no se ha indicado el Nº de Pallets (debe ser mayor que 0).")
 
             if activar_comp and comp_tiene_datos:
                 if not carrs_comp:
@@ -1384,15 +1439,15 @@ elif modo_app == "Reubicaciones, Compactaciones y NCT's":
                         if not errores_reub and nct["pedido"] and nct["carretillero"] and nct["cajas"] > 0:
                             ncts_validas.append(nct)
 
-            if not reub_tiene_datos and not comp_tiene_datos and not ncts_validas:
-                st.warning("⚠️ Has marcado uno o más apartados pero no se han rellenado datos ni cantidades mayores que 0; no se enviará nada a Google Sheets.")
-            elif errores_reub:
+            if errores_reub:
                 for err in errores_reub:
                     st.error(f"❌ {err}")
+            elif not activar_reub and not comp_tiene_datos and not ncts_validas:
+                st.warning("⚠️ Has marcado uno o más apartados pero no se han rellenado datos ni cantidades mayores que 0; no se enviará nada a Google Sheets.")
             else:
                 st.session_state.guardando_registro = True
                 try:
-                    str_carrs_reub = ", ".join(carrs_reub) if reub_tiene_datos else ""
+                    str_carrs_reub = ", ".join(carrs_reub) if activar_reub else ""
                     str_carrs_comp = ", ".join(carrs_comp) if comp_tiene_datos else ""
                     fecha_str = fecha_reub.strftime("%Y-%m-%d")
                     filas_a_enviar = []
@@ -1403,7 +1458,7 @@ elif modo_app == "Reubicaciones, Compactaciones y NCT's":
                         fecha_str,
                         turno_reub,
                         str_carrs_reub,
-                        int(num_pallets_reub) if reub_tiene_datos else "",
+                        int(num_pallets_reub) if activar_reub else "",
                         str_carrs_comp,
                         int(num_compactaciones) if comp_tiene_datos else "",
                         int(minutos_compact_totales) if comp_tiene_datos else "",
@@ -1756,10 +1811,10 @@ elif modo_app == "Archivos del Turno":
 
 
 # ==============================================================================
-# SECCIÓN PRIVADA: REGISTRO DE HORAS
+# SECCIÓN PRIVADA: REGISTRO DE HORAS Y PALLETS
 # ==============================================================================
 elif modo_app == "Registro de Horas":
-    st.subheader("🔐 Registro de Horas")
+    st.subheader("🔐 Registro de Horas y Pallets")
 
     DURACION_SESION_SEG = 5 * 60  # 5 minutos
 
@@ -1778,7 +1833,7 @@ elif modo_app == "Registro de Horas":
 
     if not st.session_state.acceso_horas_ok:
         with st.form("form_login_registro_horas"):
-            st.write("Introduce la contraseña para ver el cuadro de horas:")
+            st.write("Introduce la contraseña para ver el cuadro de horas y pallets:")
             clave_ingresada = st.text_input("Contraseña", type="password", placeholder="Escribe tu contraseña...")
             entrar_btn = st.form_submit_button("Desbloquear")
             if entrar_btn:
@@ -1802,7 +1857,7 @@ elif modo_app == "Registro de Horas":
                 st.session_state.expira_horas_en = None
                 st.rerun()
 
-        with st.spinner("Cargando datos para el registro de horas..."):
+        with st.spinner("Cargando datos para el registro de horas y pallets..."):
             if st.session_state.df_registros is None:
                 st.session_state.df_registros = cargar_registros_lanzaderas()
             if st.session_state.df_clientes is None:
@@ -1821,6 +1876,24 @@ elif modo_app == "Registro de Horas":
             st.session_state.df_reub,
             st.session_state.df_prep_cargas
         ]
+
+        # Recoger todos los nombres de carretilleros conocidos (base + extra + los que existan en los registros)
+        nombres_detectados = set(obtener_lista_carretilleros())
+        columnas_carr = [
+            (st.session_state.df_registros, ["Carretillero"]),
+            (st.session_state.df_clientes, ["Carretillero"]),
+            (st.session_state.df_produccion, ["Carretillero"]),
+            (st.session_state.df_reub, ["Carretillero R.", "Carretillero C.", "Carretillero NCT"]),
+            (st.session_state.df_prep_cargas, ["Carre Cliente", "Carre Mailing", "Carre Persán"]),
+        ]
+        for df_c, cols_c in columnas_carr:
+            if df_c is not None and not df_c.empty:
+                for col_nombre in cols_c:
+                    if col_nombre in df_c.columns:
+                        for val_c in df_c[col_nombre].dropna():
+                            for c_item in _separar_carretilleros(val_c):
+                                nombres_detectados.add(c_item)
+        lista_completa_carrs = sorted(nombres_detectados)
 
         periodos_set = set()
         for df_tmp in dfs_fuente:
@@ -1868,21 +1941,29 @@ elif modo_app == "Registro de Horas":
         with col_f4:
             dia_sel = st.selectbox("Día", dias_lista)
 
-        st.caption("Valores en **horas decimales** (ej. `1.5` = 1h 30m). Se muestran todos los carretilleros. Reubicaciones excluidas.")
-
-        df_matriz = calcular_matriz_mensual_horas(
-            periodo_sel,
-            turno_sel,
+        df_matriz_horas, df_matriz_pallets = calcular_matrices_mensuales(
             semana_sel,
             dia_sel,
             filas_lanz_pt,
             filas_cli_pt,
             filas_prod_pt,
             filas_reub_pt,
-            filas_prep_pt
+            filas_prep_pt,
+            lista_completa_carrs
         )
 
-        if not df_matriz.empty and len(df_matriz.columns) > 1:
-            st.dataframe(df_matriz.set_index("Actividad"), use_container_width=True)
+        st.markdown("#### ⏱️ Horas Registradas (horas decimales)")
+        st.caption("Ej. `1.5` = 1h 30m. Se incluyen todos los carretilleros detectados en la lista y en los registros.")
+        if not df_matriz_horas.empty and len(df_matriz_horas.columns) > 1:
+            st.dataframe(df_matriz_horas.set_index("Actividad"), use_container_width=True)
         else:
             st.info(f"No hay horas registradas para **{periodo_sel}** | Turno: **{turno_sel}** | Semana: **{semana_sel}** | Día: **{dia_sel}**.")
+
+        st.divider()
+
+        st.markdown("#### 📦 Pallets Movidos por Carretillero")
+        st.caption("Cuando una carga, descarga, producción o reubicación se comparte entre varios carretilleros, los pallets se dividen a partes iguales entre ellos.")
+        if not df_matriz_pallets.empty and len(df_matriz_pallets.columns) > 1:
+            st.dataframe(df_matriz_pallets.set_index("Actividad"), use_container_width=True)
+        else:
+            st.info(f"No hay pallets registrados para **{periodo_sel}** | Turno: **{turno_sel}** | Semana: **{semana_sel}** | Día: **{dia_sel}**.")
