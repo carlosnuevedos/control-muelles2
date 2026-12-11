@@ -311,16 +311,52 @@ if "carretilleros_extra" not in st.session_state: st.session_state.carretilleros
 def _normalizar_nombre_carr(nombre):
     return re.sub(r"\s+", " ", str(nombre or "").strip())
 
-def obtener_lista_carretilleros():
-    combinados = []
-    claves = set()
-    for c in list(CARRETILLEROS_BASE) + list(st.session_state.get("carretilleros_extra", [])):
+def _separar_carretilleros(valor):
+    if not valor:
+        return []
+    vistos = []
+    claves_vistas = set()
+    for c in str(valor).split(","):
         nombre = _normalizar_nombre_carr(c)
         clave = nombre.lower()
-        if nombre and clave not in claves:
-            claves.add(clave)
-            combinados.append(nombre)
-    return sorted(combinados, key=lambda x: x.lower())
+        if nombre and clave not in claves_vistas:
+            claves_vistas.add(clave)
+            vistos.append(nombre)
+    return vistos
+
+def obtener_lista_carretilleros():
+    combinados = {}
+
+    def _agregar(nombre):
+        limpio = _normalizar_nombre_carr(nombre)
+        if limpio:
+            clave = limpio.lower()
+            if clave not in combinados:
+                combinados[clave] = limpio
+
+    for c in CARRETILLEROS_BASE:
+        _agregar(c)
+
+    for c in st.session_state.get("carretilleros_extra", []):
+        _agregar(c)
+
+    fuentes_columnas = [
+        (st.session_state.get("df_registros"), ["Carretillero"]),
+        (st.session_state.get("df_clientes"), ["Carretillero"]),
+        (st.session_state.get("df_produccion"), ["Carretillero"]),
+        (st.session_state.get("df_reub"), ["Carretillero R.", "Carretillero C.", "Carretillero NCT"]),
+        (st.session_state.get("df_prep_cargas"), ["Carre Cliente", "Carre Mailing", "Carre Persán"]),
+    ]
+
+    for df_fuente, cols in fuentes_columnas:
+        if df_fuente is not None and not df_fuente.empty:
+            for col in cols:
+                if col in df_fuente.columns:
+                    for celda in df_fuente[col].dropna():
+                        for nombre in _separar_carretilleros(celda):
+                            _agregar(nombre)
+
+    return sorted(combinados.values(), key=lambda x: x.lower())
 
 # ==============================================================================
 # FUNCIONES PARA REGISTRO DE HORAS Y PALLETS POR TURNO
@@ -380,19 +416,6 @@ def _hora_a_min_operativos(texto_hora):
         return mins
     except Exception:
         return None
-
-def _separar_carretilleros(valor):
-    if not valor:
-        return []
-    vistos = []
-    claves_vistas = set()
-    for c in str(valor).split(","):
-        nombre = _normalizar_nombre_carr(c)
-        clave = nombre.lower()
-        if nombre and clave not in claves_vistas:
-            claves_vistas.add(clave)
-            vistos.append(nombre)
-    return vistos
 
 def _a_numero(valor):
     if valor is None or valor == "":
@@ -519,8 +542,7 @@ def calcular_matrices_mensuales(
             f_str = _obtener_dia_registro(row)
             t_str = str(row.get("Turno", "") or "").strip()
             mat = str(row.get("Matrícula", "") or "").strip().upper()
-            op = str(row.get("Operación", "") or "").strip()
-            op_norm = op.lower()
+            op_norm = str(row.get("Operación", "") or "").strip().lower()
             h_ini = str(row.get("Hora Inicio", "") or "").strip()
             h_fin = str(row.get("Hora Fin", "") or "").strip()
             carrs = _separar_carretilleros(row.get("Carretillero", ""))
@@ -1880,27 +1902,7 @@ elif modo_app == "Registro de Horas":
             st.session_state.df_prep_cargas
         ]
 
-        nombres_detectados = {}
-        for c_base in obtener_lista_carretilleros():
-            nombres_detectados[c_base.lower()] = c_base
-
-        columnas_carr = [
-            (st.session_state.df_registros, ["Carretillero"]),
-            (st.session_state.df_clientes, ["Carretillero"]),
-            (st.session_state.df_produccion, ["Carretillero"]),
-            (st.session_state.df_reub, ["Carretillero R.", "Carretillero C.", "Carretillero NCT"]),
-            (st.session_state.df_prep_cargas, ["Carre Cliente", "Carre Mailing", "Carre Persán"]),
-        ]
-        for df_c, cols_c in columnas_carr:
-            if df_c is not None and not df_c.empty:
-                for col_nombre in cols_c:
-                    if col_nombre in df_c.columns:
-                        for val_c in df_c[col_nombre].dropna():
-                            for c_item in _separar_carretilleros(val_c):
-                                clave_c = c_item.lower()
-                                if clave_c not in nombres_detectados:
-                                    nombres_detectados[clave_c] = c_item
-        lista_completa_carrs = sorted(nombres_detectados.values(), key=lambda x: x.lower())
+        lista_completa_carrs = obtener_lista_carretilleros()
 
         periodos_set = set()
         for df_tmp in dfs_fuente:
