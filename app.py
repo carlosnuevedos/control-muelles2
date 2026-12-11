@@ -2114,6 +2114,3 @@ elif modo_app == "Hoja de Registros":
                 )
             with col_exp2:
                 st.info("💡 Los cambios en el editor de tabla son locales en esta vista; para persistirlos en MongoDB/Sheets conectaremos el endpoint de guardado cuando quieras.")
-```[cite: 3]
-
-Si quieres que en **"Hoja de Registros"** también se incluya la pestaña **"Resumen del Turno"** o que el botón de guardado escriba directo en MongoDB Atlas, dime cómo lo prefieres y lo ajustamos.
