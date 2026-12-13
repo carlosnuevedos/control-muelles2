@@ -709,6 +709,150 @@ def calcular_matrices_mensuales(
     df_pallets = _construir_tabla_pivote(actividades_pallets, matriz_pallets, "Total Pallets", lista_base_carrs, decimales=2)
     return df_horas, df_pallets
 
+# ==============================================================================
+# FUNCIONES PARA RESUMEN DEL TURNO Y ENVÍO DE CORREO
+# ==============================================================================
+def _filtrar_df_fecha_turno(df, fecha_obj, turno_sel):
+    if df is None or df.empty or "Fecha Registro" not in df.columns:
+        return []
+    fecha_objetivo_str = fecha_obj.strftime("%Y-%m-%d")
+    turno_norm = str(turno_sel).strip().lower()
+    filas = []
+    for _, row in df.iterrows():
+        if _obtener_dia_registro(row) != fecha_objetivo_str:
+            continue
+        t_str = str(row.get("Turno", "") or "").strip().lower()
+        if t_str != turno_norm:
+            continue
+        filas.append(row)
+    return filas
+
+def _formatear_personas(conjunto_o_lista):
+    limpios = []
+    vistos = set()
+    for n in conjunto_o_lista:
+        nom = _normalizar_nombre_carr(n)
+        if nom and nom.lower() not in vistos:
+            vistos.add(nom.lower())
+            limpios.append(nom)
+    if not limpios:
+        return "0"
+    return f"{len(limpios)} ({', '.join(limpios)})"
+
+def _a_entero_o_float_texto(num):
+    if abs(num - round(num)) < 1e-9:
+        return str(int(round(num)))
+    return f"{num:.2f}".rstrip("0").rstrip(".")
+
+def construir_cuerpo_correo_turno(fecha_obj, turno_sel, df_lanz, df_cli, df_prod, df_reub, df_prep):
+    filas_l = _filtrar_df_fecha_turno(df_lanz, fecha_obj, turno_sel)
+    filas_c = _filtrar_df_fecha_turno(df_cli, fecha_obj, turno_sel)
+    filas_p = _filtrar_df_fecha_turno(df_prod, fecha_obj, turno_sel)
+    filas_r = _filtrar_df_fecha_turno(df_reub, fecha_obj, turno_sel)
+    filas_pr = _filtrar_df_fecha_turno(df_prep, fecha_obj, turno_sel)
+
+    personas_muelles = []
+    albaranes_cargados = []
+    albaranes_descargados = []
+    num_lanz_cargadas = 0
+    num_lanz_descargadas = 0
+
+    for row in filas_l:
+        personas_muelles.extend(_separar_carretilleros(row.get("Carretillero", "")))
+        op = str(row.get("Operación", "") or "").strip().lower()
+        alb = str(row.get("Albarán", "") or "").strip()
+        if op == "carga":
+            num_lanz_cargadas += 1
+            if alb:
+                albaranes_cargados.append(alb)
+        elif op == "descarga":
+            num_lanz_descargadas += 1
+            if alb:
+                albaranes_descargados.append(alb)
+
+    transportes_clientes = []
+    for row in filas_c:
+        personas_muelles.extend(_separar_carretilleros(row.get("Carretillero", "")))
+        tr = str(row.get("Nº Transporte", "") or "").strip()
+        if tr:
+            transportes_clientes.append(tr)
+
+    personas_ubicacion = []
+    total_reubicaciones = 0.0
+    personas_compactacion = []
+    total_compactaciones = 0.0
+    personas_nct = []
+    ncts_detalle = []
+
+    for row in filas_r:
+        carrs_r = _separar_carretilleros(row.get("Carretillero R.", ""))
+        personas_ubicacion.extend(carrs_r)
+        total_reubicaciones += _a_numero(row.get("Nº Pallets Reub.", 0))
+
+        carrs_c = _separar_carretilleros(row.get("Carretillero C.", ""))
+        personas_compactacion.extend(carrs_c)
+        total_compactaciones += _a_numero(row.get("Nº Compact.", 0))
+
+        pedido = str(row.get("Nº Pedido", "") or "").strip()
+        cajas_val = _a_numero(row.get("Nº Cajas", 0))
+        carrs_n = _separar_carretilleros(row.get("Carretillero NCT", ""))
+        if pedido or cajas_val > 0 or carrs_n:
+            personas_nct.extend(carrs_n)
+            texto_cajas = _a_entero_o_float_texto(cajas_val)
+            ncts_detalle.append(f"{pedido or 'Sin nº pedido'} ({texto_cajas} cajas)")
+
+    personas_prod = []
+    total_pallets_prod = 0.0
+    for row in filas_p:
+        personas_prod.extend(_separar_carretilleros(row.get("Carretillero", "")))
+        total_pallets_prod += _a_numero(row.get("Pallets Producción", 0))
+
+    personas_prep = []
+    total_pallets_prep = 0.0
+    for row in filas_pr:
+        personas_prep.extend(_separar_carretilleros(row.get("Carre Cliente", "")))
+        personas_prep.extend(_separar_carretilleros(row.get("Carre Mailing", "")))
+        personas_prep.extend(_separar_carretilleros(row.get("Carre Persán", "")))
+
+        total_pallets_prep += _a_numero(row.get("Nº Pts Cliente", 0))
+        total_pallets_prep += _a_numero(row.get("Nº Pts Mail", 0))
+        total_pallets_prep += _a_numero(row.get("Nº Pts Persán", 0))
+
+    todas_personas_turno = (
+        personas_muelles
+        + personas_ubicacion
+        + personas_prod
+        + personas_compactacion
+        + personas_nct
+        + personas_prep
+    )
+
+    txt_lanz_carg = f"{num_lanz_cargadas}" + (f" ({', '.join(albaranes_cargados)})" if albaranes_cargados else "")
+    txt_lanz_desc = f"{num_lanz_descargadas}" + (f" ({', '.join(albaranes_descargados)})" if albaranes_descargados else "")
+    txt_cli_carg = f"{len(filas_c)}" + (f" ({', '.join(transportes_clientes)})" if transportes_clientes else "")
+    txt_ncts = f"{len(ncts_detalle)}" + (f" ({', '.join(ncts_detalle)})" if ncts_detalle else "")
+
+    lineas = [
+        f"Resumen del Turno - {fecha_obj.strftime('%d/%m/%Y')} ({turno_sel})",
+        "",
+        f"Nº Personas Muelles: {_formatear_personas(personas_muelles)}",
+        f"Lanzaderas cargadas: {txt_lanz_carg}",
+        f"Lanzaderas descargadas: {txt_lanz_desc}",
+        f"Clientes cargados: {txt_cli_carg}",
+        f"Nº Personas Ubicación: {_formatear_personas(personas_ubicacion)}",
+        f"Ubicaciones: {_a_entero_o_float_texto(total_reubicaciones)}",
+        f"Nº Personas Línea Producción: {_formatear_personas(personas_prod)}",
+        f"Movimientos Línea Producción: {_a_entero_o_float_texto(total_pallets_prod)}",
+        f"Nº Personas Compactación: {_formatear_personas(personas_compactacion)}",
+        f"Pallets Compactados: {_a_entero_o_float_texto(total_compactaciones)}",
+        f"Nº Personas NCT's: {_formatear_personas(personas_nct)}",
+        f"Nº NCT's: {txt_ncts}",
+        f"Nº Personas Preparación de Pedido: {_formatear_personas(personas_prep)}",
+        f"Nº Pallets: {_a_entero_o_float_texto(total_pallets_prep)}",
+        f"Nº Personas en turno: {_formatear_personas(todas_personas_turno)}",
+    ]
+    return "\n".join(lineas)
+
 # --- NAVEGACIÓN PRINCIPAL ---
 SECCIONES_OPERATIVAS = [
     "Control Lanzaderas",
@@ -716,7 +860,8 @@ SECCIONES_OPERATIVAS = [
     "Producción",
     "Reubicaciones, Compactaciones y NCT's",
     "Preparación Cargas",
-    "Archivos del Turno"
+    "Archivos del Turno",
+    "Enviar correo"
 ]
 
 if "modo_app" not in st.session_state:
@@ -1741,6 +1886,90 @@ elif modo_app == "Archivos del Turno":
         )
     else:
         st.info("Aún no hay archivos registrados en este apartado.")
+
+
+# ==============================================================================
+# SECCIÓN 7: ENVIAR CORREO
+# ==============================================================================
+elif modo_app == "Enviar correo":
+    st.subheader("✉️ Enviar correo")
+    st.caption("Remitente configurado en Apps Script: **azentislared@gmail.com**")
+
+    col_ref_btn, _ = st.columns([0.45, 0.55])
+    with col_ref_btn:
+        forzar_datos_correo = st.button("🔄 Actualizar datos desde Sheets")
+
+    with st.spinner("Cargando datos del turno..."):
+        if st.session_state.df_registros is None or forzar_datos_correo:
+            st.session_state.df_registros = cargar_registros_lanzaderas(forzar_refresco=forzar_datos_correo)
+        if st.session_state.df_clientes is None or forzar_datos_correo:
+            st.session_state.df_clientes = cargar_registros_clientes(forzar_refresco=forzar_datos_correo)
+        if st.session_state.df_produccion is None or forzar_datos_correo:
+            st.session_state.df_produccion = cargar_registros_produccion(forzar_refresco=forzar_datos_correo)
+        if st.session_state.df_reub is None or forzar_datos_correo:
+            st.session_state.df_reub = cargar_registros_reub(forzar_refresco=forzar_datos_correo)
+        if st.session_state.df_prep_cargas is None or forzar_datos_correo:
+            st.session_state.df_prep_cargas = cargar_registros_prep_cargas(forzar_refresco=forzar_datos_correo)
+
+    col_ec1, col_ec2 = st.columns(2)
+    with col_ec1:
+        fecha_correo = st.date_input("Fecha del Turno", value=fecha_hoy_local, key="fecha_resumen_correo")
+    with col_ec2:
+        turno_correo = st.selectbox("Turno", ["Mañana", "Tarde", "Noche"], key="turno_resumen_correo")
+
+    destinatarios_input = st.text_input(
+        "Destinatarios (separados por coma)",
+        value="carlos.alias@azentis.es",
+        key="destinatarios_resumen_correo"
+    )
+
+    cuerpo_resumen = construir_cuerpo_correo_turno(
+        fecha_correo,
+        turno_correo,
+        st.session_state.df_registros,
+        st.session_state.df_clientes,
+        st.session_state.df_produccion,
+        st.session_state.df_reub,
+        st.session_state.df_prep_cargas
+    )
+    asunto_correo = f"Resumen Turno {turno_correo} - {fecha_correo.strftime('%d/%m/%Y')} (Azentis Persán La Red)"
+
+    st.markdown("#### Vista previa del correo")
+    st.text_area("Contenido que se enviará", value=cuerpo_resumen, height=380, key="preview_cuerpo_correo")
+
+    enviar_btn = st.button(
+        "📤 Enviar resumen por correo",
+        disabled=st.session_state.guardando_registro,
+        key="btn_enviar_resumen_correo"
+    )
+
+    if enviar_btn:
+        lista_dest = [d.strip() for d in str(destinatarios_input).split(",") if d.strip()]
+        if not lista_dest:
+            st.error("❌ Introduce al menos una dirección de correo válida.")
+        else:
+            st.session_state.guardando_registro = True
+            try:
+                with st.spinner("Enviando correo..."):
+                    resp = post_apps_script({
+                        "action": "enviar_resumen_turno",
+                        "to": ", ".join(lista_dest),
+                        "subject": asunto_correo,
+                        "body": st.session_state.get("preview_cuerpo_correo", cuerpo_resumen)
+                    }, timeout_seg=30)
+
+                if resp.status_code == 200:
+                    data_resp = resp.json()
+                    if data_resp.get("status") == "success":
+                        st.success(f"✅ Correo enviado a **{', '.join(lista_dest)}**.")
+                    else:
+                        st.error(f"❌ Error al enviar el correo: {data_resp.get('message', resp.text)}")
+                else:
+                    st.error(f"❌ Error de conexión con Apps Script: {resp.text}")
+            except Exception as e:
+                st.error(f"❌ Error al enviar el correo: {e}")
+            finally:
+                st.session_state.guardando_registro = False
 
 
 # ==============================================================================
