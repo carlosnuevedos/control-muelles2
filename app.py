@@ -145,6 +145,11 @@ MESES_ES = [
 ]
 MESES_ES_LOWER = {m.lower() for m in MESES_ES}
 
+TURNOS_LISTA = ["Mañana", "Tarde", "Noche"]
+
+# Días a restar en madrugada (00:00 - 05:59): 1 = noche del día anterior (ej. 05:30 del día 14 -> noche del 13)
+DIAS_DESFASE_MADRUGADA = 1
+
 # ESTRUCTURAS EXACTAS POR HOJA
 COLS_NECESARIAS_LANZADERAS = [
     "Fecha Registro", "Mes", "Matrícula", "Albarán", "Operación",
@@ -183,7 +188,29 @@ COLS_NECESARIAS_ARCHIVOS_TURNO = [
 ]
 
 zona_espana = timezone(timedelta(hours=1))
-fecha_hoy_local = datetime.now(zona_espana).date()
+ahora_local = datetime.now(zona_espana)
+fecha_hoy_local = ahora_local.date()
+
+def calcular_turno(hora, minuto):
+    total_minutos = (hora * 60) + minuto
+    if 360 <= total_minutos <= 835:
+        return "Mañana"
+    elif 840 <= total_minutos <= 1315:
+        return "Tarde"
+    return "Noche"
+
+def obtener_fecha_y_turno_operativo(dt_local=None):
+    actual = dt_local or datetime.now(zona_espana)
+    minutos_dia = (actual.hour * 60) + actual.minute
+    turno = calcular_turno(actual.hour, actual.minute)
+    if turno == "Noche" and minutos_dia < 360:
+        fecha_op = (actual - timedelta(days=DIAS_DESFASE_MADRUGADA)).date()
+    else:
+        fecha_op = actual.date()
+    return fecha_op, turno
+
+fecha_operativa_defecto, turno_operativo_defecto = obtener_fecha_y_turno_operativo(ahora_local)
+idx_turno_defecto = TURNOS_LISTA.index(turno_operativo_defecto) if turno_operativo_defecto in TURNOS_LISTA else 0
 
 # --- PETICIONES HTTP ROBUSTAS CON TIMEOUT Y REINTENTOS ---
 def post_apps_script(payload, max_reintentos=2, timeout_seg=25):
@@ -304,14 +331,6 @@ for _sec_key in [
 if "guardando_registro" not in st.session_state:
     st.session_state.guardando_registro = False
 
-def calcular_turno(hora, minuto):
-    total_minutos = (hora * 60) + minuto
-    if 360 <= total_minutos <= 835:
-        return "Mañana"
-    elif 840 <= total_minutos <= 1315:
-        return "Tarde"
-    return "Noche"
-
 def _delta_min_reloj(h_ini, m_ini, h_fin, m_fin):
     t1 = (int(h_ini) * 60) + int(m_ini)
     t2 = (int(h_fin) * 60) + int(m_fin)
@@ -386,7 +405,6 @@ def _letra_col_a_idx(letra):
             idx = idx * 26 + (ord(ch) - ord("A") + 1)
     return idx - 1
 
-
 def _obtener_valor_por_letra(row, letra, candidatos_alias=None, defecto=""):
     if row is None:
         return defecto
@@ -401,7 +419,6 @@ def _obtener_valor_por_letra(row, letra, candidatos_alias=None, defecto=""):
         return _obtener_valor_alias(row, candidatos_alias, defecto)
 
     return defecto
-
 
 def _obtener_valor_alias(row, candidatos, defecto=""):
     for col in candidatos:
@@ -1040,7 +1057,6 @@ def _extraer_drive_id_de_url(url_o_id):
         return s
     return ""
 
-
 def obtener_archivos_turno_para_correo(df_archivos, fecha_obj, turno_sel):
     filas_arch = _filtrar_df_fecha_turno(df_archivos, fecha_obj, turno_sel)
     adjuntos = []
@@ -1553,7 +1569,7 @@ elif modo_app == "Producción":
             st.session_state.modo_carr_prod = nuevo_modo_carr_prod
             st.rerun()
 
-    turno_prod = st.selectbox("Turno", ["Mañana", "Tarde", "Noche"], key=f"sel_turno_prod_{r_prod}")
+    turno_prod = st.selectbox("Turno", TURNOS_LISTA, index=idx_turno_defecto, key=f"sel_turno_prod_{r_prod}")
 
     st.markdown("#### Pallets Producción")
     pallets_produccion = st.number_input("Pallets Producción", min_value=0, max_value=1000, value=0, key=f"num_p_produccion_{r_prod}")
@@ -1635,8 +1651,8 @@ elif modo_app == "Reubicaciones, Compactaciones y NCT's":
 
     st.markdown("#### Datos Generales")
     col_gen1, col_gen2 = st.columns(2)
-    with col_gen1: fecha_reub = st.date_input("Fecha del Registro", value=fecha_hoy_local, key=f"f_reub_{r_reub}")
-    with col_gen2: turno_reub = st.selectbox("Turno", ["Mañana", "Tarde", "Noche"], key=f"sel_turno_reub_{r_reub}")
+    with col_gen1: fecha_reub = st.date_input("Fecha del Registro", value=fecha_operativa_defecto, key=f"f_reub_{r_reub}")
+    with col_gen2: turno_reub = st.selectbox("Turno", TURNOS_LISTA, index=idx_turno_defecto, key=f"sel_turno_reub_{r_reub}")
 
     st.divider()
 
@@ -1835,8 +1851,8 @@ elif modo_app == "Preparación Cargas":
 
     st.markdown("#### Datos Generales")
     col_g1, col_g2 = st.columns(2)
-    with col_g1: fecha_prep = st.date_input("Fecha del Registro", value=fecha_hoy_local, key=f"f_prep_cargas_{r_prep}")
-    with col_g2: turno_prep = st.selectbox("Turno", ["Mañana", "Tarde", "Noche"], key=f"turno_prep_cargas_{r_prep}")
+    with col_g1: fecha_prep = st.date_input("Fecha del Registro", value=fecha_operativa_defecto, key=f"f_prep_cargas_{r_prep}")
+    with col_g2: turno_prep = st.selectbox("Turno", TURNOS_LISTA, index=idx_turno_defecto, key=f"turno_prep_cargas_{r_prep}")
 
     st.divider()
 
@@ -2008,9 +2024,9 @@ elif modo_app == "Archivos del Turno":
     st.markdown("#### Datos Generales")
     col_t1, col_t2 = st.columns(2)
     with col_t1:
-        fecha_arch = st.date_input("Fecha del Registro", value=fecha_hoy_local, key=f"f_archivos_turno_{reset_idx}")
+        fecha_arch = st.date_input("Fecha del Registro", value=fecha_operativa_defecto, key=f"f_archivos_turno_{reset_idx}")
     with col_t2:
-        turno_arch = st.selectbox("Turno", ["Mañana", "Tarde", "Noche"], key=f"turno_archivos_turno_{reset_idx}")
+        turno_arch = st.selectbox("Turno", TURNOS_LISTA, index=idx_turno_defecto, key=f"turno_archivos_turno_{reset_idx}")
 
     st.divider()
 
@@ -2134,9 +2150,9 @@ elif modo_app == "Enviar correo":
 
     col_ec1, col_ec2 = st.columns(2)
     with col_ec1:
-        fecha_correo = st.date_input("Fecha del Turno", value=fecha_hoy_local, key="fecha_resumen_correo")
+        fecha_correo = st.date_input("Fecha del Turno", value=fecha_operativa_defecto, key="fecha_resumen_correo")
     with col_ec2:
-        turno_correo = st.selectbox("Turno", ["Mañana", "Tarde", "Noche"], key="turno_resumen_correo")
+        turno_correo = st.selectbox("Turno", TURNOS_LISTA, index=idx_turno_defecto, key="turno_resumen_correo")
 
     destinatarios_input = st.text_input(
         "Destinatarios (separados por coma)",
@@ -2296,7 +2312,7 @@ elif modo_app == "Registro de Horas":
             for p in [_extraer_mes_anio(f_val)] if p
         }
 
-        periodo_actual_defecto = f"{MESES_ES[fecha_hoy_local.month - 1]} {fecha_hoy_local.year}"
+        periodo_actual_defecto = f"{MESES_ES[fecha_operativa_defecto.month - 1]} {fecha_operativa_defecto.year}"
         periodos_lista = sorted(list(periodos_set))
         if periodo_actual_defecto not in periodos_lista:
             periodos_lista.insert(0, periodo_actual_defecto)
@@ -2306,7 +2322,7 @@ elif modo_app == "Registro de Horas":
             idx_def = periodos_lista.index(periodo_actual_defecto) if periodo_actual_defecto in periodos_lista else 0
             periodo_sel = st.selectbox("Mes", periodos_lista, index=idx_def)
         with col_f2:
-            turno_sel = st.selectbox("Turno", ["Todos", "Mañana", "Tarde", "Noche"])
+            turno_sel = st.selectbox("Turno", ["Todos"] + TURNOS_LISTA)
 
         filas_lanz_pt = _filtrar_df_periodo_turno(st.session_state.df_registros, periodo_sel, turno_sel)
         filas_cli_pt = _filtrar_df_periodo_turno(st.session_state.df_clientes, periodo_sel, turno_sel)
