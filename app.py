@@ -1008,9 +1008,7 @@ def construir_cuerpo_correo_turno(fecha_obj, turno_sel, df_lanz, df_cli, df_prod
     txt_cli_carg = f"{len(filas_c)}" + (f" ({', '.join(transportes_clientes)})" if transportes_clientes else "")
     txt_ncts = f"{len(ncts_detalle)}" + (f" ({', '.join(ncts_detalle)})" if ncts_detalle else "")
 
-    lineas = [
-        f"Resumen del Turno - {fecha_obj.strftime('%d/%m/%Y')} ({turno_sel})",
-        "",
+    datos_resumen = [
         f"Nº Personas Muelles: {_formatear_personas(personas_muelles)}",
         f"Lanzaderas cargadas: {txt_lanz_carg}",
         f"Lanzaderas descargadas: {txt_lanz_desc}",
@@ -1027,7 +1025,52 @@ def construir_cuerpo_correo_turno(fecha_obj, turno_sel, df_lanz, df_cli, df_prod
         f"Nº Pallets: {_a_entero_o_float_texto(total_pallets_prep)}",
         f"Nº Personas en turno: {_formatear_personas(todas_personas_turno)}",
     ]
-    return "\n".join(lineas)
+    cuerpo_datos = "\n\n".join(datos_resumen)
+    return f"Resumen del Turno - {fecha_obj.strftime('%d/%m/%Y')} ({turno_sel})\n\n{cuerpo_datos}"
+
+def _extraer_drive_id_de_url(url_o_id):
+    s = str(url_o_id or "").strip()
+    if not s or _es_vacio_o_nan(s):
+        return ""
+    for patron in (r"/d/([a-zA-Z0-9_-]{15,})", r"[?&]id=([a-zA-Z0-9_-]{15,})"):
+        m = re.search(patron, s)
+        if m:
+            return m.group(1)
+    if re.fullmatch(r"[a-zA-Z0-9_-]{20,}", s):
+        return s
+    return ""
+
+
+def obtener_archivos_turno_para_correo(df_archivos, fecha_obj, turno_sel):
+    filas_arch = _filtrar_df_fecha_turno(df_archivos, fecha_obj, turno_sel)
+    adjuntos = []
+    urls_vistas = set()
+
+    for row in filas_arch:
+        url_reub = str(_obtener_valor_por_letra(
+            row, "F", ["Archivo Reub.", "Archivo Reub", "Excel Reubicaciones"], ""
+        ) or "").strip()
+        if url_reub and not _es_vacio_o_nan(url_reub) and url_reub not in urls_vistas:
+            urls_vistas.add(url_reub)
+            adjuntos.append({
+                "tipo": "Excel Reubicaciones",
+                "url": url_reub,
+                "file_id": _extraer_drive_id_de_url(url_reub)
+            })
+
+        url_comp = str(_obtener_valor_por_letra(
+            row, "G", ["Archivo Comp.", "Archivo Comp", "Foto Compactación", "Archivo Compactación"], ""
+        ) or "").strip()
+        if url_comp and not _es_vacio_o_nan(url_comp) and url_comp not in urls_vistas:
+            urls_vistas.add(url_comp)
+            adjuntos.append({
+                "tipo": "Foto Compactación / NCT's",
+                "url": url_comp,
+                "file_id": _extraer_drive_id_de_url(url_comp)
+            })
+
+    return adjuntos
+
 
 # --- NAVEGACIÓN PRINCIPAL ---
 SECCIONES_OPERATIVAS = [
@@ -2086,6 +2129,8 @@ elif modo_app == "Enviar correo":
             st.session_state.df_reub = cargar_registros_reub(forzar_refresco=forzar_datos_correo)
         if st.session_state.df_prep_cargas is None or forzar_datos_correo:
             st.session_state.df_prep_cargas = cargar_registros_prep_cargas(forzar_refresco=forzar_datos_correo)
+        if st.session_state.df_archivos_turno is None or forzar_datos_correo:
+            st.session_state.df_archivos_turno = cargar_registros_archivos_turno(forzar_refresco=forzar_datos_correo)
 
     col_ec1, col_ec2 = st.columns(2)
     with col_ec1:
@@ -2098,6 +2143,24 @@ elif modo_app == "Enviar correo":
         value="carlos.alias@azentis.es",
         key="destinatarios_resumen_correo"
     )
+
+    archivos_turno_correo = obtener_archivos_turno_para_correo(
+        st.session_state.df_archivos_turno,
+        fecha_correo,
+        turno_correo
+    )
+
+    adjuntar_archivos_drive = False
+    if archivos_turno_correo:
+        adjuntar_archivos_drive = st.checkbox(
+            f"📎 Adjuntar archivos del turno desde Google Drive ({len(archivos_turno_correo)} encontrado(s))",
+            value=True,
+            key="chk_adjuntar_drive_correo"
+        )
+        for idx_adj, item_adj in enumerate(archivos_turno_correo, start=1):
+            st.markdown(f"- **{item_adj['tipo']}** (#{idx_adj}): [Ver en Google Drive]({item_adj['url']})")
+    else:
+        st.info("No hay archivos subidos en **Archivos Turno** para esta fecha y turno.")
 
     cuerpo_resumen = construir_cuerpo_correo_turno(
         fecha_correo,
@@ -2116,7 +2179,7 @@ elif modo_app == "Enviar correo":
         st.session_state["preview_cuerpo_correo"] = cuerpo_resumen
 
     st.markdown("#### Vista previa del correo")
-    st.text_area("Contenido que se enviará", height=380, key="preview_cuerpo_correo")
+    st.text_area("Contenido que se enviará", height=520, key="preview_cuerpo_correo")
 
     enviar_btn = st.button(
         "📤 Enviar resumen por correo",
@@ -2132,13 +2195,16 @@ elif modo_app == "Enviar correo":
             st.session_state.guardando_registro = True
             try:
                 texto_a_enviar = st.session_state.get("preview_cuerpo_correo", cuerpo_resumen)
+                adjuntos_payload = archivos_turno_correo if adjuntar_archivos_drive else []
                 with st.spinner("Enviando correo..."):
                     resp = post_apps_script({
                         "action": "enviar_resumen_turno",
                         "to": ", ".join(lista_dest),
                         "subject": asunto_correo,
-                        "body": texto_a_enviar
-                    }, timeout_seg=30)
+                        "body": texto_a_enviar,
+                        "attachments": adjuntos_payload,
+                        "drive_file_ids": [a["file_id"] for a in adjuntos_payload if a.get("file_id")]
+                    }, timeout_seg=40)
 
                 if resp.status_code == 200:
                     data_resp = resp.json()
