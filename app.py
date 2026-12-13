@@ -314,14 +314,26 @@ if "carretilleros_extra" not in st.session_state:
     st.session_state.carretilleros_extra = []
 
 def _normalizar_nombre_carr(nombre):
-    return re.sub(r"\s+", " ", str(nombre or "").strip())
+    s = str(nombre or "").strip()
+    s = re.sub(r"^\[+|\]+$", "", s).strip()
+    s = s.strip("'\"`").strip()
+    return re.sub(r"\s+", " ", s)
 
 def _separar_carretilleros(valor):
     if not valor:
         return []
+
+    if isinstance(valor, (list, tuple, set)):
+        elementos = []
+        for item in valor:
+            elementos.extend(_separar_carretilleros(item))
+    else:
+        texto = re.sub(r"^\[+|\]+$", "", str(valor).strip()).strip()
+        elementos = texto.split(",")
+
     vistos = []
     claves_vistas = set()
-    for c in str(valor).split(","):
+    for c in elementos:
         nombre = _normalizar_nombre_carr(c)
         clave = nombre.lower()
         if nombre and clave not in claves_vistas:
