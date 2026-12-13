@@ -367,6 +367,31 @@ def _separar_carretilleros(valor):
             vistos.append(nombre)
     return vistos
 
+def _letra_col_a_idx(letra):
+    s = str(letra or "").strip().upper()
+    idx = 0
+    for ch in s:
+        if "A" <= ch <= "Z":
+            idx = idx * 26 + (ord(ch) - ord("A") + 1)
+    return idx - 1
+
+
+def _obtener_valor_por_letra(row, letra, candidatos_alias=None, defecto=""):
+    if row is None:
+        return defecto
+
+    idx = _letra_col_a_idx(letra)
+    if 0 <= idx < len(row):
+        val_pos = row.iloc[idx]
+        if not _es_vacio_o_nan(val_pos):
+            return val_pos
+
+    if candidatos_alias:
+        return _obtener_valor_alias(row, candidatos_alias, defecto)
+
+    return defecto
+
+
 def _obtener_valor_alias(row, candidatos, defecto=""):
     for col in candidatos:
         if col in row and row.get(col) not in (None, ""):
@@ -934,13 +959,29 @@ def construir_cuerpo_correo_turno(fecha_obj, turno_sel, df_lanz, df_cli, df_prod
     personas_prep = []
     total_pallets_prep = 0.0
     for row in filas_pr:
-        personas_prep.extend(_separar_carretilleros(row.get("Carre Cliente", "")))
-        personas_prep.extend(_separar_carretilleros(row.get("Carre Mailing", "")))
-        personas_prep.extend(_separar_carretilleros(row.get("Carre Persán", "")))
+        personas_prep.extend(_separar_carretilleros(_obtener_valor_alias(row, ["Carre Cliente", "Carre Clientes", "Carretillero Cliente"], "")))
+        personas_prep.extend(_separar_carretilleros(_obtener_valor_alias(row, ["Carre Mailing", "Carre Mail", "Carretillero Mailing"], "")))
+        personas_prep.extend(_separar_carretilleros(_obtener_valor_alias(row, ["Carre Persán", "Carre Persan", "Carretillero Persán", "Carretillero Persan"], "")))
 
-        total_pallets_prep += _a_numero(row.get("Nº Pts Cliente", 0))
-        total_pallets_prep += _a_numero(row.get("Nº Pts Mail", 0))
-        total_pallets_prep += _a_numero(row.get("Nº Pts Persán", 0))
+        val_col_f = _obtener_valor_por_letra(
+            row, "F",
+            ["Nº Pts Cliente", "Nº Pts Clientes", "N° Pts Cliente", "Nº Pallets Cliente", "Pallets Cliente"],
+            0
+        )
+        val_col_j = _obtener_valor_por_letra(
+            row, "J",
+            ["Nº Pts Mail", "Nº Pts Mailing", "N° Pts Mail", "N° Pts Mailing", "Nº Pallets Mailing", "Pallets Mailing"],
+            0
+        )
+        val_col_m = _obtener_valor_por_letra(
+            row, "M",
+            ["Nº Pts Persán", "Nº Pts Persan", "N° Pts Persán", "N° Pts Persan", "Nº Pallets Persán", "Pallets Persán"],
+            0
+        )
+
+        total_pallets_prep += _a_numero(val_col_f)
+        total_pallets_prep += _a_numero(val_col_j)
+        total_pallets_prep += _a_numero(val_col_m)
 
     todas_personas_turno = (
         personas_muelles
