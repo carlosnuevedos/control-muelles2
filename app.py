@@ -832,17 +832,20 @@ def calcular_matrices_mensuales(
 
     # 5. Preparación Cargas (Horas + Pallets de Cliente, Mailing y Persán divididos entre carretilleros)
     bloques_prep = [
-        ("Carre Cliente", "Tiempo Prep. Clien", "Nº Pts Cliente"),
-        ("Carre Mailing", "Tiempo Prep. Mail", "Nº Pts Mail"),
-        ("Carre Persán", "Tiempo Prep. Persán", "Nº Pts Persán"),
+        ("G", ["Carre Cliente"], "H", ["Tiempo Prep. Clien"], "F", ["Nº Pts Cliente"]),
+        ("K", ["Carre Mailing"], "L", ["Tiempo Prep. Mail"], "J", ["Nº Pts Mail"]),
+        ("N", ["Carre Persán"], "O", ["Tiempo Prep. Persán"], "M", ["Nº Pts Persán"]),
     ]
     for _, row, sem_reg, dia_reg in filas_prep:
         if not pasa_sem_dia(sem_reg, dia_reg):
             continue
-        for col_carr, col_tiempo, col_pallets in bloques_prep:
-            carrs_p = _separar_carretilleros(row.get(col_carr, ""))
-            _sumar_a_matriz(matriz_horas, "Preparación Cargas", carrs_p, _a_numero(row.get(col_tiempo, 0)) / 60.0, dividir_entre_carrs=False)
-            _sumar_a_matriz(matriz_pallets, "Preparación Cargas (Cliente, Mailing y Persán)", carrs_p, _a_numero(row.get(col_pallets, 0)), dividir_entre_carrs=True)
+        for letra_c, alias_c, letra_t, alias_t, letra_p, alias_p in bloques_prep:
+            carrs_p = _separar_carretilleros(_obtener_valor_por_letra(row, letra_c, alias_c, ""))
+            tiempo_p = _a_numero(_obtener_valor_por_letra(row, letra_t, alias_t, 0))
+            pallets_p = _a_numero(_obtener_valor_por_letra(row, letra_p, alias_p, 0))
+
+            _sumar_a_matriz(matriz_horas, "Preparación Cargas", carrs_p, tiempo_p / 60.0, dividir_entre_carrs=False)
+            _sumar_a_matriz(matriz_pallets, "Preparación Cargas (Cliente, Mailing y Persán)", carrs_p, pallets_p, dividir_entre_carrs=True)
 
     df_horas = _construir_tabla_pivote(actividades_horas, matriz_horas, "Total Horas", lista_base_carrs, decimales=2)
     df_pallets = _construir_tabla_pivote(actividades_pallets, matriz_pallets, "Total Pallets", lista_base_carrs, decimales=2)
@@ -1545,7 +1548,7 @@ elif modo_app == "Producción":
 
     col_p1, col_p2 = st.columns(2)
     with col_p1:
-        fecha_prod = st.date_input("Fecha del Registro", value=fecha_hoy_local, key=f"f_prod_{r_prod}")
+        fecha_prod = st.date_input("Fecha del Registro", value=fecha_operativa_defecto, key=f"f_prod_{r_prod}")
     with col_p2:
         st.markdown('<p style="font-size: 14px; font-weight: 600; margin-bottom: 6px; color: inherit;">Carretillero</p>', unsafe_allow_html=True)
         if st.session_state.modo_carr_prod == "Seleccionar existente":
