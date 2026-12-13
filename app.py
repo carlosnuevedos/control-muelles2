@@ -206,6 +206,32 @@ def post_apps_script(payload, max_reintentos=2, timeout_seg=25):
 def procesar_filas_hoja(raw_rows, cols_esperadas):
     if not raw_rows or len(raw_rows) <= 4:
         return pd.DataFrame(columns=cols_esperadas)
+
+    cabeceras_hoja = [str(h).strip() for h in raw_rows[3]] if len(raw_rows) >= 4 else []
+    usar_cabeceras_reales = len(cabeceras_hoja) > 0 and any(h != "" for h in cabeceras_hoja)
+
+    if usar_cabeceras_reales:
+        cols_df = []
+        vistos = {}
+        for idx_c, h in enumerate(cabeceras_hoja):
+            nombre_col = h if h else (cols_esperadas[idx_c] if idx_c < len(cols_esperadas) else f"Col_{idx_c+1}")
+            if nombre_col in vistos:
+                vistos[nombre_col] += 1
+                nombre_col = f"{nombre_col}_{vistos[nombre_col]}"
+            else:
+                vistos[nombre_col] = 0
+            cols_df.append(nombre_col)
+
+        n_cols = len(cols_df)
+        datos_validos = [
+            (list(r) + [""] * (n_cols - len(r)))[:n_cols]
+            for r in raw_rows[4:]
+            if len(r) > 0 and str(r[0]).strip() != ""
+        ]
+        if not datos_validos:
+            return pd.DataFrame(columns=cols_df)
+        return pd.DataFrame(datos_validos, columns=cols_df)
+
     n_cols = len(cols_esperadas)
     datos_validos = [
         (list(r) + [""] * (n_cols - len(r)))[:n_cols]
@@ -341,6 +367,12 @@ def _separar_carretilleros(valor):
             vistos.append(nombre)
     return vistos
 
+def _obtener_valor_alias(row, candidatos, defecto=""):
+    for col in candidatos:
+        if col in row and row.get(col) not in (None, ""):
+            return row.get(col)
+    return defecto
+
 def obtener_lista_carretilleros():
     combinados = {}
 
@@ -361,7 +393,11 @@ def obtener_lista_carretilleros():
         (st.session_state.get("df_registros"), ["Carretillero"]),
         (st.session_state.get("df_clientes"), ["Carretillero"]),
         (st.session_state.get("df_produccion"), ["Carretillero"]),
-        (st.session_state.get("df_reub"), ["Carretillero R.", "Carretillero C.", "Carretillero NCT"]),
+        (st.session_state.get("df_reub"), [
+            "Carretillero R.", "Carretillero Reub.", "Carretillero Reub",
+            "Carretillero C.", "Carretillero Comp.", "Carretillero Comp",
+            "Carretillero NCT", "Carretillero NCT's", "Carretillero NCT."
+        ]),
         (st.session_state.get("df_prep_cargas"), ["Carre Cliente", "Carre Mailing", "Carre Persán"]),
     ]
 
@@ -706,9 +742,40 @@ def calcular_matrices_mensuales(
     for _, row, sem_reg, dia_reg in filas_reub:
         if not pasa_sem_dia(sem_reg, dia_reg):
             continue
-        _sumar_a_matriz(matriz_pallets, "Reubicaciones", _separar_carretilleros(row.get("Carretillero R.", "")), _a_numero(row.get("Nº Pallets Reub.", 0)), dividir_entre_carrs=True)
-        _sumar_a_matriz(matriz_horas, "Compactaciones", _separar_carretilleros(row.get("Carretillero C.", "")), _a_numero(row.get("Tiempo Compact", 0)) / 60.0, dividir_entre_carrs=False)
-        _sumar_a_matriz(matriz_horas, "NCT's", _separar_carretilleros(row.get("Carretillero NCT", "")), _a_numero(row.get("Tiempo NCT", 0)) / 60.0, dividir_entre_carrs=False)
+        val_carr_r = _obtener_valor_alias(
+            row,
+            ["Carretillero R.", "Carretillero R", "Carretillero Reub.", "Carretillero Reub", "Carretillero Reubicaciones"],
+            ""
+        )
+        val_pallets_r = _obtener_valor_alias(
+            row,
+            ["Nº Pallets Reub.", "Nº Pallets Reub", "N° Pallets Reub.", "Pallets Reub.", "Pallets Reubicados", "Nº Pallets"],
+            0
+        )
+        val_carr_c = _obtener_valor_alias(
+            row,
+            ["Carretillero C.", "Carretillero C", "Carretillero Comp.", "Carretillero Comp", "Carretillero Compactaciones"],
+            ""
+        )
+        val_tiempo_c = _obtener_valor_alias(
+            row,
+            ["Tiempo Compact", "Tiempo Compact.", "Tiempo Compactación", "Tiempo Comp."],
+            0
+        )
+        val_carr_n = _obtener_valor_alias(
+            row,
+            ["Carretillero NCT", "Carretillero NCT's", "Carretillero NCT.", "Carretillero NCTs"],
+            ""
+        )
+        val_tiempo_n = _obtener_valor_alias(
+            row,
+            ["Tiempo NCT", "Tiempo NCT.", "Tiempo NCT's", "Tiempo NCTs"],
+            0
+        )
+
+        _sumar_a_matriz(matriz_pallets, "Reubicaciones", _separar_carretilleros(val_carr_r), _a_numero(val_pallets_r), dividir_entre_carrs=True)
+        _sumar_a_matriz(matriz_horas, "Compactaciones", _separar_carretilleros(val_carr_c), _a_numero(val_tiempo_c) / 60.0, dividir_entre_carrs=False)
+        _sumar_a_matriz(matriz_horas, "NCT's", _separar_carretilleros(val_carr_n), _a_numero(val_tiempo_n) / 60.0, dividir_entre_carrs=False)
 
     # 5. Preparación Cargas (Horas + Pallets de Cliente, Mailing y Persán divididos entre carretilleros)
     bloques_prep = [
@@ -804,17 +871,55 @@ def construir_cuerpo_correo_turno(fecha_obj, turno_sel, df_lanz, df_cli, df_prod
     ncts_detalle = []
 
     for row in filas_r:
-        carrs_r = _separar_carretilleros(row.get("Carretillero R.", ""))
+        val_carr_r = _obtener_valor_alias(
+            row,
+            ["Carretillero R.", "Carretillero R", "Carretillero Reub.", "Carretillero Reub", "Carretillero Reubicaciones"],
+            ""
+        )
+        val_pallets_r = _obtener_valor_alias(
+            row,
+            ["Nº Pallets Reub.", "Nº Pallets Reub", "N° Pallets Reub.", "Pallets Reub.", "Pallets Reubicados", "Nº Pallets"],
+            0
+        )
+
+        val_carr_c = _obtener_valor_alias(
+            row,
+            ["Carretillero C.", "Carretillero C", "Carretillero Comp.", "Carretillero Comp", "Carretillero Compactaciones"],
+            ""
+        )
+        val_num_c = _obtener_valor_alias(
+            row,
+            ["Nº Compact.", "Nº Compact", "N° Compact.", "Nº Compactaciones", "Compactaciones"],
+            0
+        )
+
+        val_carr_n = _obtener_valor_alias(
+            row,
+            ["Carretillero NCT", "Carretillero NCT's", "Carretillero NCT.", "Carretillero NCTs"],
+            ""
+        )
+        val_pedido_n = _obtener_valor_alias(
+            row,
+            ["Nº Pedido", "Nº de Pedido", "N° Pedido", "Pedido", "Nº Pedido NCT"],
+            ""
+        )
+        val_cajas_n = _obtener_valor_alias(
+            row,
+            ["Nº Cajas", "Nº de Cajas", "N° Cajas", "Cajas", "Nº Cajas NCT"],
+            0
+        )
+
+        carrs_r = _separar_carretilleros(val_carr_r)
         personas_ubicacion.extend(carrs_r)
-        total_reubicaciones += _a_numero(row.get("Nº Pallets Reub.", 0))
+        total_reubicaciones += _a_numero(val_pallets_r)
 
-        carrs_c = _separar_carretilleros(row.get("Carretillero C.", ""))
+        carrs_c = _separar_carretilleros(val_carr_c)
         personas_compactacion.extend(carrs_c)
-        total_compactaciones += _a_numero(row.get("Nº Compact.", 0))
+        total_compactaciones += _a_numero(val_num_c)
 
-        pedido = str(row.get("Nº Pedido", "") or "").strip()
-        cajas_val = _a_numero(row.get("Nº Cajas", 0))
-        carrs_n = _separar_carretilleros(row.get("Carretillero NCT", ""))
+        pedido = str(val_pedido_n or "").strip()
+        cajas_val = _a_numero(val_cajas_n)
+        carrs_n = _separar_carretilleros(val_carr_n)
         if pedido or cajas_val > 0 or carrs_n:
             personas_nct.extend(carrs_n)
             texto_cajas = _a_entero_o_float_texto(cajas_val)
