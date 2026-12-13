@@ -461,7 +461,7 @@ def _parsear_fecha_str_cacheada(s):
             pass
 
     parte_fecha = s.split(" ")[0].split("T")[0].strip()
-    for fmt in ("%Y-%m-%d", "%d/%m/%Y", "%d-%m-%Y"):
+    for fmt in ("%Y-%m-%d", "%d/%m/%Y", "%d-%m-%Y", "%d/%m/%y", "%d-%m-%y"):
         try:
             return datetime.strptime(parte_fecha, fmt).date()
         except Exception:
@@ -471,8 +471,10 @@ def _parsear_fecha_str_cacheada(s):
 def _parsear_fecha_segura(fecha_val):
     if fecha_val is None:
         return None
-    if isinstance(fecha_val, datetime):
-        dt = fecha_val.astimezone(zona_espana) if fecha_val.tzinfo is not None else fecha_val
+    if isinstance(fecha_val, (datetime, pd.Timestamp)):
+        dt = fecha_val.to_pydatetime() if isinstance(fecha_val, pd.Timestamp) else fecha_val
+        if dt.tzinfo is not None:
+            dt = dt.astimezone(zona_espana)
         return dt.date()
     return _parsear_fecha_str_cacheada(str(fecha_val).strip())
 
@@ -518,7 +520,24 @@ def _obtener_semana_registro(row):
     return str(dt.isocalendar().week) if dt else ""
 
 def _obtener_dia_registro(row):
-    dt = _parsear_fecha_segura(row.get("Fecha Registro", ""))
+    val = row.get("Fecha Registro", "")
+    if val is None or str(val).strip() == "":
+        return ""
+    if isinstance(val, (datetime, pd.Timestamp)):
+        dt = val.to_pydatetime() if isinstance(val, pd.Timestamp) else val
+        if dt.tzinfo is not None:
+            dt = dt.astimezone(zona_espana)
+        return dt.date().strftime("%Y-%m-%d")
+
+    s = str(val).strip()
+    s_limpia = s.split(" ")[0].split("T")[0].strip()
+    for fmt in ("%Y-%m-%d", "%d/%m/%Y", "%d-%m-%Y", "%d/%m/%y", "%d-%m-%y"):
+        try:
+            return datetime.strptime(s_limpia, fmt).date().strftime("%Y-%m-%d")
+        except ValueError:
+            continue
+
+    dt = _parsear_fecha_segura(s)
     return dt.strftime("%Y-%m-%d") if dt else ""
 
 def _sumar_a_matriz(matriz, actividad, carretilleros, cantidad, dividir_entre_carrs=False):
@@ -1934,8 +1953,13 @@ elif modo_app == "Enviar correo":
     )
     asunto_correo = f"Resumen Turno {turno_correo} - {fecha_correo.strftime('%d/%m/%Y')} (Azentis Persán La Red)"
 
+    firma_seleccion = f"{fecha_correo.strftime('%Y-%m-%d')}|{turno_correo}|{forzar_datos_correo}|{hash(cuerpo_resumen)}"
+    if st.session_state.get("ultima_firma_correo") != firma_seleccion:
+        st.session_state["ultima_firma_correo"] = firma_seleccion
+        st.session_state["preview_cuerpo_correo"] = cuerpo_resumen
+
     st.markdown("#### Vista previa del correo")
-    st.text_area("Contenido que se enviará", value=cuerpo_resumen, height=380, key="preview_cuerpo_correo")
+    st.text_area("Contenido que se enviará", height=380, key="preview_cuerpo_correo")
 
     enviar_btn = st.button(
         "📤 Enviar resumen por correo",
@@ -1950,12 +1974,13 @@ elif modo_app == "Enviar correo":
         else:
             st.session_state.guardando_registro = True
             try:
+                texto_a_enviar = st.session_state.get("preview_cuerpo_correo", cuerpo_resumen)
                 with st.spinner("Enviando correo..."):
                     resp = post_apps_script({
                         "action": "enviar_resumen_turno",
                         "to": ", ".join(lista_dest),
                         "subject": asunto_correo,
-                        "body": st.session_state.get("preview_cuerpo_correo", cuerpo_resumen)
+                        "body": texto_a_enviar
                     }, timeout_seg=30)
 
                 if resp.status_code == 200:
