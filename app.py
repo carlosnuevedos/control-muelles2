@@ -27,7 +27,6 @@ icono_clientes_base64 = convertir_imagen_a_base64("Clientes.png")
 icono_pallet_base64 = convertir_imagen_a_base64("Pallet.png")
 icono_carretilla_base64 = convertir_imagen_a_base64("Carretilla.png")
 icono_cargas_base64 = convertir_imagen_a_base64("Cargas.png")
-icono_turnos_base64 = convertir_imagen_a_base64("Turnos.png")
 
 # Configuración de la página web
 st.set_page_config(
@@ -323,7 +322,6 @@ for _sec_key in [
     "reset_counter_prod",
     "reset_counter_reub",
     "reset_counter_prep",
-    "reset_counter_archivos",
 ]:
     if _sec_key not in st.session_state:
         st.session_state[_sec_key] = 0
@@ -1098,7 +1096,6 @@ SECCIONES_OPERATIVAS = [
     "Producción",
     "Reubicaciones, Compactaciones y NCT's",
     "Preparación Cargas",
-    "Archivos del Turno",
     "Enviar correo"
 ]
 
@@ -1636,7 +1633,7 @@ elif modo_app == "Producción":
 
 
 # ==============================================================================
-# SECCIÓN 4: REUBICACIONES, COMPACTACIONES Y NCT'S
+# SECCIÓN 4: REUBICACIONES, COMPACTACIONES, NCT'S Y ARCHIVOS DEL TURNO
 # ==============================================================================
 elif modo_app == "Reubicaciones, Compactaciones y NCT's":
     if st.session_state.df_reub is None:
@@ -1737,14 +1734,37 @@ elif modo_app == "Reubicaciones, Compactaciones y NCT's":
                     st.session_state.num_ncts -= 1
                     st.rerun()
 
+    st.divider()
+
+    st.markdown("#### 4. Archivos del Turno (opcionales)")
+    activar_subir_reub = st.checkbox("📊 Subir archivo Reubicaciones", key=f"chk_subir_reub_{r_reub}")
+    archivo_reub_subido = None
+    if activar_subir_reub:
+        archivo_reub_subido = st.file_uploader(
+            "Adjunta el archivo Excel de Reubicaciones (.xlsx, .xls)",
+            type=["xlsx", "xls"],
+            key=f"uploader_excel_reub_{r_reub}"
+        )
+
+    activar_subir_comp = st.checkbox("📸 Subir Archivo Compactaciones y NCT's", key=f"chk_subir_comp_{r_reub}")
+    archivo_comp_subido = None
+    if activar_subir_comp:
+        archivo_comp_subido = st.file_uploader(
+            "Adjunta la imagen de Compactación / NCT's (.jpg, .jpeg, .png, .webp)",
+            type=["jpg", "jpeg", "png", "webp"],
+            key=f"uploader_foto_comp_{r_reub}"
+        )
+
+    st.divider()
     render_expander_nuevo_carr("reub", r_reub)
 
     st.divider()
-    submitted_reub = st.button("Guardar Registro (Reub, Comp y NCT's)", disabled=st.session_state.guardando_registro, key=f"btn_sub_reub_{r_reub}")
+    submitted_reub = st.button("Guardar Registro (Reub, Comp, NCT's y Archivos)", disabled=st.session_state.guardando_registro, key=f"btn_sub_reub_{r_reub}")
 
     if submitted_reub:
-        if not activar_reub and not activar_comp and not activar_nct:
-            st.warning("⚠️ Marca al menos uno de los tres apartados antes de guardar.")
+        tiene_archivos_marcados = activar_subir_reub or activar_subir_comp
+        if not activar_reub and not activar_comp and not activar_nct and not tiene_archivos_marcados:
+            st.warning("⚠️ Marca al menos uno de los apartados antes de guardar.")
         else:
             comp_tiene_datos = activar_comp and (bool(carrs_comp) or int(num_compactaciones) > 0 or minutos_compact_totales > 0)
             ncts_validas = []
@@ -1778,51 +1798,98 @@ elif modo_app == "Reubicaciones, Compactaciones y NCT's":
                         if not errores_reub and nct["pedido"] and nct["carretillero"] and nct["cajas"] > 0:
                             ncts_validas.append(nct)
 
+            if activar_subir_reub and archivo_reub_subido is None:
+                errores_reub.append("No se ha adjuntado ningún archivo para 'Subir archivo Reubicaciones'.")
+            if activar_subir_comp and archivo_comp_subido is None:
+                errores_reub.append("No se ha adjuntado ningún archivo para 'Subir Archivo Compactaciones y NCT's'.")
+
+            tiene_datos_reub_sheet = bool(activar_reub or comp_tiene_datos or ncts_validas)
+            tiene_archivos_listos = bool(
+                (activar_subir_reub and archivo_reub_subido is not None)
+                or (activar_subir_comp and archivo_comp_subido is not None)
+            )
+
             if errores_reub:
                 for err in errores_reub:
                     st.error(f"❌ {err}")
-            elif not activar_reub and not comp_tiene_datos and not ncts_validas:
-                st.warning("⚠️ Has marcado uno o más apartados pero no se han rellenado datos ni cantidades mayores que 0; no se enviará nada a Google Sheets.")
+            elif not tiene_datos_reub_sheet and not tiene_archivos_listos:
+                st.warning("⚠️ Has marcado uno o más apartados pero no se han rellenado datos ni adjuntado archivos; no se enviará nada a Google Sheets.")
             else:
                 st.session_state.guardando_registro = True
                 try:
-                    str_carrs_reub = ", ".join(_separar_carretilleros(carrs_reub)) if activar_reub else ""
-                    str_carrs_comp = ", ".join(_separar_carretilleros(carrs_comp)) if comp_tiene_datos else ""
                     fecha_str = fecha_reub.strftime("%Y-%m-%d")
-                    primera_nct = ncts_validas[0] if ncts_validas else None
+                    mensajes_ok = []
 
-                    filas_a_enviar = [[
-                        fecha_str,
-                        turno_reub,
-                        str_carrs_reub,
-                        int(num_pallets_reub) if activar_reub else "",
-                        str_carrs_comp,
-                        int(num_compactaciones) if comp_tiene_datos else "",
-                        int(minutos_compact_totales) if comp_tiene_datos else "",
-                        primera_nct["carretillero"] if primera_nct else "",
-                        primera_nct["pedido"] if primera_nct else "",
-                        primera_nct["cajas"] if primera_nct else "",
-                        primera_nct["tiempo"] if primera_nct else ""
-                    ]]
+                    if tiene_datos_reub_sheet:
+                        str_carrs_reub = ", ".join(_separar_carretilleros(carrs_reub)) if activar_reub else ""
+                        str_carrs_comp = ", ".join(_separar_carretilleros(carrs_comp)) if comp_tiene_datos else ""
+                        primera_nct = ncts_validas[0] if ncts_validas else None
 
-                    for extra_nct in ncts_validas[1:]:
-                        filas_a_enviar.append([
-                            fecha_str, turno_reub, "", "", "", "", "",
-                            extra_nct["carretillero"], extra_nct["pedido"], extra_nct["cajas"], extra_nct["tiempo"]
-                        ])
+                        filas_a_enviar = [[
+                            fecha_str,
+                            turno_reub,
+                            str_carrs_reub,
+                            int(num_pallets_reub) if activar_reub else "",
+                            str_carrs_comp,
+                            int(num_compactaciones) if comp_tiene_datos else "",
+                            int(minutos_compact_totales) if comp_tiene_datos else "",
+                            primera_nct["carretillero"] if primera_nct else "",
+                            primera_nct["pedido"] if primera_nct else "",
+                            primera_nct["cajas"] if primera_nct else "",
+                            primera_nct["tiempo"] if primera_nct else ""
+                        ]]
 
-                    response = post_apps_script({"action": "update_reub", "rows": filas_a_enviar})
-                    if response.status_code == 200:
-                        st.success("✅ ¡Registro guardado correctamente en Google Sheets!")
-                        st.session_state.num_ncts = 1
-                        st.session_state.reset_counter_reub += 1
+                        for extra_nct in ncts_validas[1:]:
+                            filas_a_enviar.append([
+                                fecha_str, turno_reub, "", "", "", "", "",
+                                extra_nct["carretillero"], extra_nct["pedido"], extra_nct["cajas"], extra_nct["tiempo"]
+                            ])
+
+                        response_reub = post_apps_script({"action": "update_reub", "rows": filas_a_enviar})
+                        if response_reub.status_code != 200:
+                            raise RuntimeError(f"Error al conectar con Google Sheets: {response_reub.text}")
+                        mensajes_ok.append("registro guardado correctamente en Google Sheets")
                         st.session_state.df_reub = cargar_registros_reub(forzar_refresco=True)
-                        st.session_state.scroll_top = True
-                        st.session_state.guardando_registro = False
-                        st.rerun()
-                    else:
-                        st.session_state.guardando_registro = False
-                        st.error(f"❌ Error al conectar con Google Sheets: {response.text}")
+
+                    if tiene_archivos_listos:
+                        with st.spinner("Subiendo archivos a Google Drive y registrando enlaces..."):
+                            payload_archivos = {
+                                "action": "update_archivos_turno",
+                                "fecha": fecha_str,
+                                "turno": turno_reub,
+                                "archivo_reub": None,
+                                "archivo_comp": None
+                            }
+
+                            if activar_subir_reub and archivo_reub_subido is not None:
+                                payload_archivos["archivo_reub"] = {
+                                    "name": archivo_reub_subido.name,
+                                    "mime": archivo_reub_subido.type or "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                                    "data": base64.b64encode(archivo_reub_subido.getvalue()).decode("utf-8")
+                                }
+
+                            if activar_subir_comp and archivo_comp_subido is not None:
+                                payload_archivos["archivo_comp"] = {
+                                    "name": archivo_comp_subido.name,
+                                    "mime": archivo_comp_subido.type or "image/jpeg",
+                                    "data": base64.b64encode(archivo_comp_subido.getvalue()).decode("utf-8")
+                                }
+
+                            response_arch = post_apps_script(payload_archivos, timeout_seg=40)
+                            if response_arch.status_code != 200:
+                                raise RuntimeError(f"Error de conexión con Google Sheets al subir archivos: {response_arch.text}")
+                            res_json = response_arch.json()
+                            if res_json.get("status") != "success":
+                                raise RuntimeError(f"Error en Apps Script al subir archivos: {res_json.get('message')}")
+                            mensajes_ok.append("archivos subidos a Google Drive y registrados en 'Archivos Turno'")
+                            st.session_state.df_archivos_turno = cargar_registros_archivos_turno(forzar_refresco=True)
+
+                    st.success("✅ ¡" + " y ".join(mensajes_ok).capitalize() + "!")
+                    st.session_state.num_ncts = 1
+                    st.session_state.reset_counter_reub += 1
+                    st.session_state.scroll_top = True
+                    st.session_state.guardando_registro = False
+                    st.rerun()
                 except Exception as e:
                     st.session_state.guardando_registro = False
                     st.error(f"❌ Error al procesar: {e}")
@@ -2010,124 +2077,7 @@ elif modo_app == "Preparación Cargas":
 
 
 # ==============================================================================
-# SECCIÓN 6: ARCHIVOS DEL TURNO
-# ==============================================================================
-elif modo_app == "Archivos del Turno":
-    if st.session_state.df_archivos_turno is None:
-        with st.spinner("Cargando registros de Archivos del Turno..."):
-            st.session_state.df_archivos_turno = cargar_registros_archivos_turno()
-
-    if icono_turnos_base64:
-        st.markdown(f"<h3 style='display: flex; align-items: center;'><img src='data:image/png;base64,{icono_turnos_base64}' class='seccion-icono'> Archivos del Turno</h3>", unsafe_allow_html=True)
-    else:
-        st.subheader("📂 Archivos del Turno")
-
-    reset_idx = st.session_state.reset_counter_archivos
-
-    st.markdown("#### Datos Generales")
-    col_t1, col_t2 = st.columns(2)
-    with col_t1:
-        fecha_arch = st.date_input("Fecha del Registro", value=fecha_operativa_defecto, key=f"f_archivos_turno_{reset_idx}")
-    with col_t2:
-        turno_arch = st.selectbox("Turno", TURNOS_LISTA, index=idx_turno_defecto, key=f"turno_archivos_turno_{reset_idx}")
-
-    st.divider()
-
-    activar_subir_reub = st.checkbox("📊 Subir Excel Reubicaciones", key=f"chk_subir_reub_{reset_idx}")
-    archivo_reub_subido = None
-    if activar_subir_reub:
-        st.markdown("#### 1. Excel de Reubicaciones")
-        archivo_reub_subido = st.file_uploader(
-            "Adjunta el archivo Excel de Reubicaciones (.xlsx, .xls)",
-            type=["xlsx", "xls"],
-            key=f"uploader_excel_reub_{reset_idx}"
-        )
-
-    st.divider()
-
-    activar_subir_comp = st.checkbox("📸 Subir Archivo Compactación/NCT's", key=f"chk_subir_comp_{reset_idx}")
-    archivo_comp_subido = None
-    if activar_subir_comp:
-        st.markdown("#### 2. Foto Compactación / NCT's")
-        archivo_comp_subido = st.file_uploader(
-            "Adjunta la imagen de Compactación / NCT's (.jpg, .jpeg, .png, .webp)",
-            type=["jpg", "jpeg", "png", "webp"],
-            key=f"uploader_foto_comp_{reset_idx}"
-        )
-
-    st.divider()
-    submitted_archivos = st.button("Guardar Archivos del Turno", disabled=st.session_state.guardando_registro, key=f"btn_sub_arch_{reset_idx}")
-
-    if submitted_archivos:
-        if not activar_subir_reub and not activar_subir_comp:
-            st.warning("⚠️ Marca al menos uno de los dos subapartados antes de guardar.")
-        elif activar_subir_reub and archivo_reub_subido is None:
-            st.error("❌ No se ha adjuntado ningún archivo para 'Subir Excel Reubicaciones'.")
-        elif activar_subir_comp and archivo_comp_subido is None:
-            st.error("❌ No se ha adjuntado ninguna foto para 'Subir Archivo Compactación/NCT's'.")
-        else:
-            st.session_state.guardando_registro = True
-            try:
-                with st.spinner("Subiendo archivos a Google Drive y registrando enlaces..."):
-                    payload_archivos = {
-                        "action": "update_archivos_turno",
-                        "fecha": fecha_arch.strftime("%Y-%m-%d"),
-                        "turno": turno_arch,
-                        "archivo_reub": None,
-                        "archivo_comp": None
-                    }
-
-                    if activar_subir_reub and archivo_reub_subido is not None:
-                        payload_archivos["archivo_reub"] = {
-                            "name": archivo_reub_subido.name,
-                            "mime": archivo_reub_subido.type or "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-                            "data": base64.b64encode(archivo_reub_subido.getvalue()).decode("utf-8")
-                        }
-
-                    if activar_subir_comp and archivo_comp_subido is not None:
-                        payload_archivos["archivo_comp"] = {
-                            "name": archivo_comp_subido.name,
-                            "mime": archivo_comp_subido.type or "image/jpeg",
-                            "data": base64.b64encode(archivo_comp_subido.getvalue()).decode("utf-8")
-                        }
-
-                    response = post_apps_script(payload_archivos, timeout_seg=40)
-                    if response.status_code == 200:
-                        res_json = response.json()
-                        if res_json.get("status") == "success":
-                            st.success("✅ ¡Archivos subidos a Google Drive y enlaces registrados en 'Archivos Turno'!")
-                            st.session_state.reset_counter_archivos += 1
-                            st.session_state.df_archivos_turno = cargar_registros_archivos_turno(forzar_refresco=True)
-                            st.session_state.scroll_top = True
-                            st.session_state.guardando_registro = False
-                            st.rerun()
-                        else:
-                            st.session_state.guardando_registro = False
-                            st.error(f"❌ Error en Apps Script: {res_json.get('message')}")
-                    else:
-                        st.session_state.guardando_registro = False
-                        st.error(f"❌ Error de conexión con Google Sheets: {response.text}")
-            except Exception as e:
-                st.session_state.guardando_registro = False
-                st.error(f"❌ Error al procesar los archivos: {e}")
-
-    st.divider()
-    st.subheader("📊 Últimos 5 Registros (Archivos Turno)")
-    if not st.session_state.df_archivos_turno.empty:
-        st.dataframe(
-            st.session_state.df_archivos_turno.tail(5),
-            use_container_width=True,
-            column_config={
-                "Archivo Reub.": st.column_config.LinkColumn("Archivo Reub.", display_text="Abrir Excel"),
-                "Archivo Comp.": st.column_config.LinkColumn("Archivo Comp.", display_text="Abrir Foto")
-            }
-        )
-    else:
-        st.info("Aún no hay archivos registrados en este apartado.")
-
-
-# ==============================================================================
-# SECCIÓN 7: ENVIAR CORREO
+# SECCIÓN 6: ENVIAR CORREO
 # ==============================================================================
 elif modo_app == "Enviar correo":
     st.subheader("✉️ Enviar correo")
@@ -2179,7 +2129,7 @@ elif modo_app == "Enviar correo":
         for idx_adj, item_adj in enumerate(archivos_turno_correo, start=1):
             st.markdown(f"- **{item_adj['tipo']}** (#{idx_adj}): [Ver en Google Drive]({item_adj['url']})")
     else:
-        st.info("No hay archivos subidos en **Archivos Turno** para esta fecha y turno.")
+        st.info("No hay archivos subidos para esta fecha y turno.")
 
     cuerpo_resumen = construir_cuerpo_correo_turno(
         fecha_correo,
