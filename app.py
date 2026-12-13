@@ -36,7 +36,7 @@ st.set_page_config(
     layout="centered"
 )
 
-# --- SCROLL AUTOMÁTICO ARRIBA TRAS GUARDAR (ROBUSTO) ---
+# --- SCROLL AUTOMÁTICO ARRIBA TRAS GUARDAR ---
 if st.session_state.get("scroll_top", False):
     components.html(
         """
@@ -139,6 +139,12 @@ CARRETILLEROS_BASE = [
     "Raúl", "Álvaro", "Daniel", "J. A. Lara", "J. A. Vega", "Sergio", "Samuel"
 ]
 
+MESES_ES = [
+    "Enero", "Febrero", "Marzo", "Abril", "Mayo", "Junio",
+    "Julio", "Agosto", "Septiembre", "Octubre", "Noviembre", "Diciembre"
+]
+MESES_ES_LOWER = {m.lower() for m in MESES_ES}
+
 # ESTRUCTURAS EXACTAS POR HOJA
 COLS_NECESARIAS_LANZADERAS = [
     "Fecha Registro", "Mes", "Matrícula", "Albarán", "Operación",
@@ -180,12 +186,11 @@ zona_espana = timezone(timedelta(hours=1))
 fecha_hoy_local = datetime.now(zona_espana).date()
 
 # --- PETICIONES HTTP ROBUSTAS CON TIMEOUT Y REINTENTOS ---
-def post_apps_script(payload, max_reintentos=2, timeout_seg=25, usar_nocache=False):
-    url = f"{WEB_APP_URL}?nocache={time.time()}" if usar_nocache else WEB_APP_URL
+def post_apps_script(payload, max_reintentos=2, timeout_seg=25):
     ultimo_error = None
     for intento in range(1, max_reintentos + 2):
         try:
-            resp = requests.post(url, json=payload, timeout=timeout_seg)
+            resp = requests.post(WEB_APP_URL, json=payload, timeout=timeout_seg)
             if resp.status_code == 200:
                 return resp
             ultimo_error = requests.HTTPError(f"HTTP {resp.status_code}: {resp.text[:200]}", response=resp)
@@ -201,11 +206,12 @@ def post_apps_script(payload, max_reintentos=2, timeout_seg=25, usar_nocache=Fal
 def procesar_filas_hoja(raw_rows, cols_esperadas):
     if not raw_rows or len(raw_rows) <= 4:
         return pd.DataFrame(columns=cols_esperadas)
-    datos_validos = []
-    for r in raw_rows[4:]:
-        if len(r) > 0 and str(r[0]).strip() != "":
-            fila_normalizada = list(r) + [""] * (len(cols_esperadas) - len(r))
-            datos_validos.append(fila_normalizada[:len(cols_esperadas)])
+    n_cols = len(cols_esperadas)
+    datos_validos = [
+        (list(r) + [""] * (n_cols - len(r)))[:n_cols]
+        for r in raw_rows[4:]
+        if len(r) > 0 and str(r[0]).strip() != ""
+    ]
     if not datos_validos:
         return pd.DataFrame(columns=cols_esperadas)
     return pd.DataFrame(datos_validos, columns=cols_esperadas)
@@ -213,7 +219,7 @@ def procesar_filas_hoja(raw_rows, cols_esperadas):
 @st.cache_data(ttl=120, show_spinner=False)
 def leer_hoja_cacheada(action_name, cols_esperadas, version_token=0):
     try:
-        response = post_apps_script({"action": action_name}, max_reintentos=1, timeout_seg=20, usar_nocache=True)
+        response = post_apps_script({"action": action_name}, max_reintentos=1, timeout_seg=20)
         if response.status_code == 200:
             return procesar_filas_hoja(response.json().get("rows", []), cols_esperadas)
     except Exception:
@@ -254,12 +260,9 @@ def cargar_registros_prep_cargas(forzar_refresco=False):
 def cargar_registros_archivos_turno(forzar_refresco=False):
     return leer_hoja_segura("leer_archivos_turno", COLS_NECESARIAS_ARCHIVOS_TURNO, forzar_refresco=forzar_refresco)
 
-if "df_registros" not in st.session_state: st.session_state.df_registros = None
-if "df_clientes" not in st.session_state: st.session_state.df_clientes = None
-if "df_produccion" not in st.session_state: st.session_state.df_produccion = None
-if "df_reub" not in st.session_state: st.session_state.df_reub = None
-if "df_prep_cargas" not in st.session_state: st.session_state.df_prep_cargas = None
-if "df_archivos_turno" not in st.session_state: st.session_state.df_archivos_turno = None
+for _df_key in ["df_registros", "df_clientes", "df_produccion", "df_reub", "df_prep_cargas", "df_archivos_turno"]:
+    if _df_key not in st.session_state:
+        st.session_state[_df_key] = None
 
 for _sec_key in [
     "reset_counter_lanz",
@@ -277,9 +280,11 @@ if "guardando_registro" not in st.session_state:
 
 def calcular_turno(hora, minuto):
     total_minutos = (hora * 60) + minuto
-    if 360 <= total_minutos <= 835: return "Mañana"
-    elif 840 <= total_minutos <= 1315: return "Tarde"
-    else: return "Noche"
+    if 360 <= total_minutos <= 835:
+        return "Mañana"
+    elif 840 <= total_minutos <= 1315:
+        return "Tarde"
+    return "Noche"
 
 def _delta_min_reloj(h_ini, m_ini, h_fin, m_fin):
     t1 = (int(h_ini) * 60) + int(m_ini)
@@ -293,8 +298,7 @@ def _es_anterior_reloj(h_ini, m_ini, h_fin, m_fin, max_horas_avance=12):
     return _delta_min_reloj(h_ini, m_ini, h_fin, m_fin) > (max_horas_avance * 60)
 
 def heredar_hora(valor_origen, claves_destino, clave_memoria):
-    anterior = st.session_state.get(clave_memoria)
-    if anterior != valor_origen:
+    if st.session_state.get(clave_memoria) != valor_origen:
         st.session_state[clave_memoria] = valor_origen
         for dest in claves_destino:
             st.session_state[dest] = valor_origen
@@ -306,7 +310,8 @@ lista_minutos_15 = [0, 15, 30, 45]
 
 st.markdown("<div id='top-section'></div>", unsafe_allow_html=True)
 
-if "carretilleros_extra" not in st.session_state: st.session_state.carretilleros_extra = []
+if "carretilleros_extra" not in st.session_state:
+    st.session_state.carretilleros_extra = []
 
 def _normalizar_nombre_carr(nombre):
     return re.sub(r"\s+", " ", str(nombre or "").strip())
@@ -358,30 +363,85 @@ def obtener_lista_carretilleros():
 
     return sorted(combinados.values(), key=lambda x: x.lower())
 
+def render_selector_carretilleros_multi(prefijo, reset_idx, carretilleros_actuales):
+    clave_modo = f"modo_carr_{prefijo}"
+    if clave_modo not in st.session_state:
+        st.session_state[clave_modo] = "Seleccionar existente"
+
+    st.markdown('<p style="font-size: 14px; font-weight: 600; margin-bottom: 6px; color: inherit;">Carretillero(s)</p>', unsafe_allow_html=True)
+    clave_multi = f"multi_carr_{prefijo}_{reset_idx}"
+    clave_pendiente = f"pendiente_carr_{prefijo}_{reset_idx}"
+
+    if clave_pendiente in st.session_state:
+        actuales_previos = list(st.session_state.get(clave_multi, []))
+        for c_nuevo in st.session_state.pop(clave_pendiente):
+            if c_nuevo not in actuales_previos:
+                actuales_previos.append(c_nuevo)
+        st.session_state[clave_multi] = actuales_previos
+
+    seleccion = st.multiselect(
+        f"Carretillero(s) ({prefijo})",
+        carretilleros_actuales,
+        placeholder="Selecciona uno o varios",
+        label_visibility="collapsed",
+        key=clave_multi
+    )
+
+    if st.session_state[clave_modo] == "➕ Añadir nuevo":
+        col_nc1, col_nc2 = st.columns([0.75, 0.25])
+        with col_nc1:
+            nuevo_carr = _normalizar_nombre_carr(
+                st.text_input("Nombre", placeholder="Ej: J. Pérez", label_visibility="collapsed", key=f"input_nuevo_carr_{prefijo}_{reset_idx}")
+            )
+        with col_nc2:
+            btn_add = st.button("Añadir", key=f"btn_guardar_nuevo_carr_{prefijo}_{reset_idx}")
+        if btn_add and nuevo_carr:
+            if nuevo_carr not in st.session_state.carretilleros_extra:
+                st.session_state.carretilleros_extra.append(nuevo_carr)
+            st.session_state[clave_pendiente] = [nuevo_carr]
+            st.session_state[clave_modo] = "Seleccionar existente"
+            st.rerun()
+
+    nuevo_modo = st.radio(
+        f"Modo Carretillero ({prefijo})",
+        ["Seleccionar existente", "➕ Añadir nuevo"],
+        index=0 if st.session_state[clave_modo] == "Seleccionar existente" else 1,
+        horizontal=True,
+        label_visibility="collapsed",
+        key=f"radio_modo_carr_{prefijo}_{reset_idx}"
+    )
+    if nuevo_modo != st.session_state[clave_modo]:
+        st.session_state[clave_modo] = nuevo_modo
+        st.rerun()
+
+    return seleccion
+
+def render_expander_nuevo_carr(prefijo, reset_idx):
+    with st.expander("➕ ¿Necesitas añadir un carretillero nuevo a la lista?"):
+        col_ex1, col_ex2 = st.columns([0.75, 0.25])
+        with col_ex1:
+            nuevo_carr = _normalizar_nombre_carr(
+                st.text_input("Nombre del carretillero", placeholder="Ej: F. Gómez", key=f"inp_carr_{prefijo}_{reset_idx}")
+            )
+        with col_ex2:
+            st.write("")
+            btn_add = st.button("Añadir", key=f"btn_add_{prefijo}_{reset_idx}")
+        if btn_add and nuevo_carr:
+            if nuevo_carr not in st.session_state.carretilleros_extra:
+                st.session_state.carretilleros_extra.append(nuevo_carr)
+                st.success(f"¡'{nuevo_carr}' añadido a los desplegables!")
+                st.rerun()
+
 # ==============================================================================
 # FUNCIONES PARA REGISTRO DE HORAS Y PALLETS POR TURNO
 # ==============================================================================
-MESES_ES = [
-    "Enero", "Febrero", "Marzo", "Abril", "Mayo", "Junio",
-    "Julio", "Agosto", "Septiembre", "Octubre", "Noviembre", "Diciembre"
-]
-
-def _parsear_fecha_segura(fecha_val):
-    if fecha_val is None:
-        return None
-    if isinstance(fecha_val, datetime):
-        dt = fecha_val
-        if dt.tzinfo is not None:
-            dt = dt.astimezone(zona_espana)
-        return dt.date()
-    s = str(fecha_val).strip()
+@st.cache_data(show_spinner=False)
+def _parsear_fecha_str_cacheada(s):
     if not s:
         return None
-
     if "T" in s or (" " in s and ":" in s):
         try:
-            s_iso = s.replace("Z", "+00:00")
-            dt = datetime.fromisoformat(s_iso)
+            dt = datetime.fromisoformat(s.replace("Z", "+00:00"))
             if dt.tzinfo is not None:
                 dt = dt.astimezone(zona_espana)
             return dt.date()
@@ -395,6 +455,14 @@ def _parsear_fecha_segura(fecha_val):
         except Exception:
             continue
     return None
+
+def _parsear_fecha_segura(fecha_val):
+    if fecha_val is None:
+        return None
+    if isinstance(fecha_val, datetime):
+        dt = fecha_val.astimezone(zona_espana) if fecha_val.tzinfo is not None else fecha_val
+        return dt.date()
+    return _parsear_fecha_str_cacheada(str(fecha_val).strip())
 
 def _hora_a_min_operativos(texto_hora):
     if texto_hora is None:
@@ -428,9 +496,7 @@ def _a_numero(valor):
 
 def _extraer_mes_anio(fecha_val):
     dt = _parsear_fecha_segura(fecha_val)
-    if not dt:
-        return ""
-    return f"{MESES_ES[dt.month - 1]} {dt.year}"
+    return f"{MESES_ES[dt.month - 1]} {dt.year}" if dt else ""
 
 def _obtener_semana_registro(row):
     sem_col = str(row.get("Semana", "") or "").strip()
@@ -447,54 +513,46 @@ def _sumar_a_matriz(matriz, actividad, carretilleros, cantidad, dividir_entre_ca
     if cantidad <= 0 or not carretilleros:
         return
     parte = (cantidad / len(carretilleros)) if dividir_entre_carrs else cantidad
+    act_dict = matriz.setdefault(actividad, {})
     for carr in carretilleros:
-        matriz.setdefault(actividad, {})
-        matriz[actividad][carr] = matriz[actividad].get(carr, 0.0) + parte
+        act_dict[carr] = act_dict.get(carr, 0.0) + parte
 
 def _filtrar_df_periodo_turno(df, periodo_sel, turno_sel):
     if df is None or df.empty or "Fecha Registro" not in df.columns:
         return []
+    turno_norm = str(turno_sel).strip().lower()
     filas_ok = []
     for idx, row in df.iterrows():
-        f_val = row.get("Fecha Registro", "")
-        if _extraer_mes_anio(f_val) != periodo_sel:
+        if _extraer_mes_anio(row.get("Fecha Registro", "")) != periodo_sel:
             continue
         t_str = str(row.get("Turno", "") or "").strip()
-        if turno_sel != "Todos" and t_str.lower() != str(turno_sel).strip().lower():
+        if turno_sel != "Todos" and t_str.lower() != turno_norm:
             continue
-        filas_ok.append((idx, row))
+        filas_ok.append((idx, row, _obtener_semana_registro(row), _obtener_dia_registro(row)))
     return filas_ok
 
 def _construir_tabla_pivote(actividades_orden, matriz, etiqueta_total, lista_base_carrs, decimales=2):
-    todos_carrs = sorted(list(dict.fromkeys(
-        list(lista_base_carrs) + [
-            c for act_dict in matriz.values() for c in act_dict.keys()
-        ]
-    )), key=lambda x: x.lower())
+    todos_carrs = sorted(
+        list(dict.fromkeys(list(lista_base_carrs) + [c for act_dict in matriz.values() for c in act_dict.keys()])),
+        key=lambda x: x.lower()
+    )
 
     filas_df = []
     for act in actividades_orden:
+        act_vals = matriz.get(act, {})
         fila = {"Actividad": act}
         for c in todos_carrs:
-            val = matriz.get(act, {}).get(c, 0.0)
-            fila[c] = round(val, decimales) if decimales > 0 else int(round(val))
+            fila[c] = round(act_vals.get(c, 0.0), decimales)
         filas_df.append(fila)
 
     df_res = pd.DataFrame(filas_df)
     if not df_res.empty and todos_carrs:
         df_res = df_res[["Actividad"] + todos_carrs]
-        if decimales > 0:
-            df_res[etiqueta_total] = df_res.drop(columns=["Actividad"]).sum(axis=1).round(decimales)
-            fila_totales = {"Actividad": etiqueta_total}
-            for col in df_res.columns:
-                if col != "Actividad":
-                    fila_totales[col] = round(df_res[col].sum(), decimales)
-        else:
-            df_res[etiqueta_total] = df_res.drop(columns=["Actividad"]).sum(axis=1).round().astype(int)
-            fila_totales = {"Actividad": etiqueta_total}
-            for col in df_res.columns:
-                if col != "Actividad":
-                    fila_totales[col] = int(round(df_res[col].sum()))
+        df_res[etiqueta_total] = df_res.drop(columns=["Actividad"]).sum(axis=1).round(decimales)
+        fila_totales = {"Actividad": etiqueta_total}
+        for col in df_res.columns:
+            if col != "Actividad":
+                fila_totales[col] = round(df_res[col].sum(), decimales)
         df_res = pd.concat([df_res, pd.DataFrame([fila_totales])], ignore_index=True)
 
     return df_res
@@ -509,13 +567,7 @@ def calcular_matrices_mensuales(
     filas_prep,
     lista_base_carrs
 ):
-    actividades_horas = [
-        "Muelles",
-        "Producción",
-        "Compactaciones",
-        "NCT's",
-        "Preparación Cargas"
-    ]
+    actividades_horas = ["Muelles", "Producción", "Compactaciones", "NCT's", "Preparación Cargas"]
     actividades_pallets = [
         "Muelles (Lanzaderas y Clientes)",
         "Producción",
@@ -525,52 +577,45 @@ def calcular_matrices_mensuales(
 
     matriz_horas = {act: {} for act in actividades_horas}
     matriz_pallets = {act: {} for act in actividades_pallets}
+    sem_filtro = str(semana_sel).strip()
+    dia_filtro = str(dia_sel).strip()
 
-    def pasa_sem_dia(row):
-        if semana_sel != "Todas" and _obtener_semana_registro(row) != str(semana_sel).strip():
+    def pasa_sem_dia(sem_reg, dia_reg):
+        if semana_sel != "Todas" and sem_reg != sem_filtro:
             return False
-        if dia_sel != "Todos" and _obtener_dia_registro(row) != str(dia_sel).strip():
+        if dia_sel != "Todos" and dia_reg != dia_filtro:
             return False
         return True
 
     # 1. Lanzaderas (Horas + Pallets divididos entre carretilleros de la operación)
     if filas_lanz:
-        eventos_lanz = []
-        for idx, row in filas_lanz:
-            if not pasa_sem_dia(row):
+        grupos = {}
+        for idx, row, sem_reg, dia_reg in filas_lanz:
+            if not pasa_sem_dia(sem_reg, dia_reg):
                 continue
-            f_str = _obtener_dia_registro(row)
             t_str = str(row.get("Turno", "") or "").strip()
             mat = str(row.get("Matrícula", "") or "").strip().upper()
             op_norm = str(row.get("Operación", "") or "").strip().lower()
-            h_ini = str(row.get("Hora Inicio", "") or "").strip()
-            h_fin = str(row.get("Hora Fin", "") or "").strip()
             carrs = _separar_carretilleros(row.get("Carretillero", ""))
             pallets = _a_numero(row.get("Pallets", 0))
 
             _sumar_a_matriz(matriz_pallets, "Muelles (Lanzaderas y Clientes)", carrs, pallets, dividir_entre_carrs=True)
 
-            min_ini = _hora_a_min_operativos(h_ini)
-            min_fin = _hora_a_min_operativos(h_fin)
+            min_ini = _hora_a_min_operativos(row.get("Hora Inicio", ""))
+            min_fin = _hora_a_min_operativos(row.get("Hora Fin", ""))
             if min_ini is not None and min_fin is not None and min_fin < min_ini:
                 min_fin += 24 * 60
-            eventos_lanz.append({
+
+            clave = (dia_reg, t_str, mat)
+            grupos.setdefault(clave, []).append({
                 "orden_orig": idx,
-                "fecha": f_str,
-                "turno": t_str,
-                "matricula": mat,
                 "op_norm": op_norm,
                 "min_ini": min_ini,
                 "min_fin": min_fin,
                 "carrs": carrs
             })
 
-        grupos = {}
-        for ev in eventos_lanz:
-            clave = (ev["fecha"], ev["turno"], ev["matricula"])
-            grupos.setdefault(clave, []).append(ev)
-
-        for _, lista_ev in grupos.items():
+        for lista_ev in grupos.values():
             lista_ev.sort(key=lambda x: (x["min_ini"] if x["min_ini"] is not None else 999999, x["orden_orig"]))
             usados = [False] * len(lista_ev)
 
@@ -605,69 +650,48 @@ def calcular_matrices_mensuales(
                     _sumar_a_matriz(matriz_horas, "Muelles", ev["carrs"], dur_horas, dividir_entre_carrs=False)
 
     # 2. Clientes (Horas + Pallets divididos entre carretilleros)
-    for _, row in filas_cli:
-        if not pasa_sem_dia(row):
+    for _, row, sem_reg, dia_reg in filas_cli:
+        if not pasa_sem_dia(sem_reg, dia_reg):
             continue
         carrs = _separar_carretilleros(row.get("Carretillero", ""))
-        pallets_cli = _a_numero(row.get("Pallets", 0))
-        _sumar_a_matriz(matriz_pallets, "Muelles (Lanzaderas y Clientes)", carrs, pallets_cli, dividir_entre_carrs=True)
+        _sumar_a_matriz(matriz_pallets, "Muelles (Lanzaderas y Clientes)", carrs, _a_numero(row.get("Pallets", 0)), dividir_entre_carrs=True)
 
         m_ini = _hora_a_min_operativos(row.get("H. Picada", ""))
         m_fin = _hora_a_min_operativos(row.get("Hora Fin", ""))
         if m_ini is not None and m_fin is not None:
             if m_fin < m_ini:
                 m_fin += 24 * 60
-            dur_horas = max(0, m_fin - m_ini) / 60.0
-            _sumar_a_matriz(matriz_horas, "Muelles", carrs, dur_horas, dividir_entre_carrs=False)
+            _sumar_a_matriz(matriz_horas, "Muelles", carrs, max(0, m_fin - m_ini) / 60.0, dividir_entre_carrs=False)
 
     # 3. Producción unificada (Pallets Producción + Tiempo Producción)
-    for _, row in filas_prod:
-        if not pasa_sem_dia(row):
+    for _, row, sem_reg, dia_reg in filas_prod:
+        if not pasa_sem_dia(sem_reg, dia_reg):
             continue
         carrs = _separar_carretilleros(row.get("Carretillero", ""))
-        t_prod = _a_numero(row.get("Tiempo Producción", 0))
-        _sumar_a_matriz(matriz_horas, "Producción", carrs, t_prod / 60.0, dividir_entre_carrs=False)
-
-        p_prod = _a_numero(row.get("Pallets Producción", 0))
-        _sumar_a_matriz(matriz_pallets, "Producción", carrs, p_prod, dividir_entre_carrs=True)
+        _sumar_a_matriz(matriz_horas, "Producción", carrs, _a_numero(row.get("Tiempo Producción", 0)) / 60.0, dividir_entre_carrs=False)
+        _sumar_a_matriz(matriz_pallets, "Producción", carrs, _a_numero(row.get("Pallets Producción", 0)), dividir_entre_carrs=True)
 
     # 4. Reubicaciones, Compactaciones y NCT's
-    for _, row in filas_reub:
-        if not pasa_sem_dia(row):
+    for _, row, sem_reg, dia_reg in filas_reub:
+        if not pasa_sem_dia(sem_reg, dia_reg):
             continue
-        carrs_reub = _separar_carretilleros(row.get("Carretillero R.", ""))
-        p_reub = _a_numero(row.get("Nº Pallets Reub.", 0))
-        _sumar_a_matriz(matriz_pallets, "Reubicaciones", carrs_reub, p_reub, dividir_entre_carrs=True)
-
-        t_comp = _a_numero(row.get("Tiempo Compact", 0))
-        carrs_comp = _separar_carretilleros(row.get("Carretillero C.", ""))
-        _sumar_a_matriz(matriz_horas, "Compactaciones", carrs_comp, t_comp / 60.0, dividir_entre_carrs=False)
-
-        t_nct = _a_numero(row.get("Tiempo NCT", 0))
-        carrs_nct = _separar_carretilleros(row.get("Carretillero NCT", ""))
-        _sumar_a_matriz(matriz_horas, "NCT's", carrs_nct, t_nct / 60.0, dividir_entre_carrs=False)
+        _sumar_a_matriz(matriz_pallets, "Reubicaciones", _separar_carretilleros(row.get("Carretillero R.", "")), _a_numero(row.get("Nº Pallets Reub.", 0)), dividir_entre_carrs=True)
+        _sumar_a_matriz(matriz_horas, "Compactaciones", _separar_carretilleros(row.get("Carretillero C.", "")), _a_numero(row.get("Tiempo Compact", 0)) / 60.0, dividir_entre_carrs=False)
+        _sumar_a_matriz(matriz_horas, "NCT's", _separar_carretilleros(row.get("Carretillero NCT", "")), _a_numero(row.get("Tiempo NCT", 0)) / 60.0, dividir_entre_carrs=False)
 
     # 5. Preparación Cargas (Horas + Pallets de Cliente, Mailing y Persán divididos entre carretilleros)
-    for _, row in filas_prep:
-        if not pasa_sem_dia(row):
+    bloques_prep = [
+        ("Carre Cliente", "Tiempo Prep. Clien", "Nº Pts Cliente"),
+        ("Carre Mailing", "Tiempo Prep. Mail", "Nº Pts Mail"),
+        ("Carre Persán", "Tiempo Prep. Persán", "Nº Pts Persán"),
+    ]
+    for _, row, sem_reg, dia_reg in filas_prep:
+        if not pasa_sem_dia(sem_reg, dia_reg):
             continue
-        carrs_cli_p = _separar_carretilleros(row.get("Carre Cliente", ""))
-        t_p_cli = _a_numero(row.get("Tiempo Prep. Clien", 0))
-        p_p_cli = _a_numero(row.get("Nº Pts Cliente", 0))
-        _sumar_a_matriz(matriz_horas, "Preparación Cargas", carrs_cli_p, t_p_cli / 60.0, dividir_entre_carrs=False)
-        _sumar_a_matriz(matriz_pallets, "Preparación Cargas (Cliente, Mailing y Persán)", carrs_cli_p, p_p_cli, dividir_entre_carrs=True)
-
-        carrs_mail_p = _separar_carretilleros(row.get("Carre Mailing", ""))
-        t_p_mail = _a_numero(row.get("Tiempo Prep. Mail", 0))
-        p_p_mail = _a_numero(row.get("Nº Pts Mail", 0))
-        _sumar_a_matriz(matriz_horas, "Preparación Cargas", carrs_mail_p, t_p_mail / 60.0, dividir_entre_carrs=False)
-        _sumar_a_matriz(matriz_pallets, "Preparación Cargas (Cliente, Mailing y Persán)", carrs_mail_p, p_p_mail, dividir_entre_carrs=True)
-
-        carrs_pers_p = _separar_carretilleros(row.get("Carre Persán", ""))
-        t_p_pers = _a_numero(row.get("Tiempo Prep. Persán", 0))
-        p_p_pers = _a_numero(row.get("Nº Pts Persán", 0))
-        _sumar_a_matriz(matriz_horas, "Preparación Cargas", carrs_pers_p, t_p_pers / 60.0, dividir_entre_carrs=False)
-        _sumar_a_matriz(matriz_pallets, "Preparación Cargas (Cliente, Mailing y Persán)", carrs_pers_p, p_p_pers, dividir_entre_carrs=True)
+        for col_carr, col_tiempo, col_pallets in bloques_prep:
+            carrs_p = _separar_carretilleros(row.get(col_carr, ""))
+            _sumar_a_matriz(matriz_horas, "Preparación Cargas", carrs_p, _a_numero(row.get(col_tiempo, 0)) / 60.0, dividir_entre_carrs=False)
+            _sumar_a_matriz(matriz_pallets, "Preparación Cargas (Cliente, Mailing y Persán)", carrs_p, _a_numero(row.get(col_pallets, 0)), dividir_entre_carrs=True)
 
     df_horas = _construir_tabla_pivote(actividades_horas, matriz_horas, "Total Horas", lista_base_carrs, decimales=2)
     df_pallets = _construir_tabla_pivote(actividades_pallets, matriz_pallets, "Total Pallets", lista_base_carrs, decimales=2)
@@ -747,60 +771,22 @@ if modo_app == "Control Lanzaderas":
     else:
         st.subheader("🚛 Nuevo Registro de Vehículo (Lanzaderas)")
 
-    if "modo_mat" not in st.session_state: st.session_state.modo_mat = "Seleccionar existente"
-    if "modo_carr_lanz" not in st.session_state: st.session_state.modo_carr_lanz = "Seleccionar existente"
+    if "modo_mat" not in st.session_state:
+        st.session_state.modo_mat = "Seleccionar existente"
 
     carretilleros_actuales = obtener_lista_carretilleros()
     matriculas_guardadas = []
     if not st.session_state.df_registros.empty and "Matrícula" in st.session_state.df_registros.columns:
         matriculas_guardadas = sorted([
             m for m in st.session_state.df_registros["Matrícula"].dropna().astype(str).str.strip().unique().tolist()
-            if m and m != "Matrícula" and m.lower() not in ["noviembre", "octubre", "diciembre", "enero", "febrero", "marzo", "abril", "mayo", "junio", "julio", "agosto", "septiembre"]
+            if m and m != "Matrícula" and m.lower() not in MESES_ES_LOWER
         ])
 
     col_f1, col_f2 = st.columns(2)
-    with col_f1: fecha_registro = st.date_input("Fecha del Registro", value=fecha_hoy_local, key=f"f_lanz_{r_lanz}")
+    with col_f1:
+        fecha_registro = st.date_input("Fecha del Registro", value=fecha_hoy_local, key=f"f_lanz_{r_lanz}")
     with col_f2:
-        st.markdown('<p style="font-size: 14px; font-weight: 600; margin-bottom: 6px; color: inherit;">Carretillero(s)</p>', unsafe_allow_html=True)
-        clave_multi_lanz = f"multi_carretilleros_lanz_{r_lanz}"
-        clave_pendiente_lanz = f"pendiente_carr_lanz_{r_lanz}"
-
-        if clave_pendiente_lanz in st.session_state:
-            actuales_previos = list(st.session_state.get(clave_multi_lanz, []))
-            for c_nuevo in st.session_state.pop(clave_pendiente_lanz):
-                if c_nuevo not in actuales_previos:
-                    actuales_previos.append(c_nuevo)
-            st.session_state[clave_multi_lanz] = actuales_previos
-
-        carretilleros_lanz_sel = st.multiselect(
-            "Carretillero(s)",
-            carretilleros_actuales,
-            placeholder="Selecciona uno o varios",
-            label_visibility="collapsed",
-            key=clave_multi_lanz
-        )
-        if st.session_state.modo_carr_lanz == "➕ Añadir nuevo":
-            col_nc1, col_nc2 = st.columns([0.75, 0.25])
-            with col_nc1: nuevo_carr = _normalizar_nombre_carr(st.text_input("Nombre", placeholder="Ej: J. Pérez", label_visibility="collapsed", key=f"input_nuevo_carr_lanz_{r_lanz}"))
-            with col_nc2: btn_add_carr = st.button("Añadir", key=f"btn_guardar_nuevo_carr_lanz_{r_lanz}")
-            if btn_add_carr and nuevo_carr:
-                if nuevo_carr not in st.session_state.carretilleros_extra:
-                    st.session_state.carretilleros_extra.append(nuevo_carr)
-                st.session_state[clave_pendiente_lanz] = [nuevo_carr]
-                st.session_state.modo_carr_lanz = "Seleccionar existente"
-                st.rerun()
-
-        nuevo_modo_carr = st.radio(
-            "Modo Carretillero",
-            ["Seleccionar existente", "➕ Añadir nuevo"],
-            index=0 if st.session_state.modo_carr_lanz == "Seleccionar existente" else 1,
-            horizontal=True,
-            label_visibility="collapsed",
-            key=f"radio_modo_carr_lanz_{r_lanz}"
-        )
-        if nuevo_modo_carr != st.session_state.modo_carr_lanz:
-            st.session_state.modo_carr_lanz = nuevo_modo_carr
-            st.rerun()
+        carretilleros_lanz_sel = render_selector_carretilleros_multi("lanz", r_lanz, carretilleros_actuales)
 
     with col_f1:
         st.markdown("##### Matrícula del Vehículo")
@@ -824,7 +810,8 @@ if modo_app == "Control Lanzaderas":
     if activar_descarga:
         st.markdown("#### Tiempos de Descarga")
         col_d1, col_d2 = st.columns(2)
-        with col_d1: albaran_descarga = st.text_input("Nº de Albarán (Descarga)", key=f"alb_desc_{r_lanz}")
+        with col_d1:
+            albaran_descarga = st.text_input("Nº de Albarán (Descarga)", key=f"alb_desc_{r_lanz}")
         with col_d2:
             opcion_pallets_d = st.selectbox("Pallets Descargados", ["33", "26", "Otra cantidad"], key=f"opt_p_desc_{r_lanz}")
             pallets_descarga = st.number_input("Especifica cantidad", min_value=1, max_value=200, value=33, key=f"p_desc_otro_{r_lanz}") if opcion_pallets_d == "Otra cantidad" else int(opcion_pallets_d)
@@ -836,11 +823,7 @@ if modo_app == "Control Lanzaderas":
         if clave_di_h not in st.session_state: st.session_state[clave_di_h] = 8
         if clave_df_h not in st.session_state: st.session_state[clave_df_h] = 9
 
-        heredar_hora(
-            st.session_state[clave_dl_h],
-            [clave_di_h, clave_df_h],
-            f"prev_dl_h_{r_lanz}"
-        )
+        heredar_hora(st.session_state[clave_dl_h], [clave_di_h, clave_df_h], f"prev_dl_h_{r_lanz}")
 
         c_lh, c_lm = st.columns(2)
         with c_lh: d_llegada_h = st.selectbox("Hora Llegada", lista_horas, key=clave_dl_h)
@@ -869,7 +852,8 @@ if modo_app == "Control Lanzaderas":
     if activar_carga:
         st.markdown("#### Tiempos y Referencia de Carga")
         col_tc1, col_tc2, col_tc3 = st.columns(3)
-        with col_tc1: tipo_lanzadera = st.selectbox("Tipo de Referencia", ["P (Lanzadera)", "M (Lanzadera)", "Albarán Personalizado"], key=f"tipo_lanz_{r_lanz}")
+        with col_tc1:
+            tipo_lanzadera = st.selectbox("Tipo de Referencia", ["P (Lanzadera)", "M (Lanzadera)", "Albarán Personalizado"], key=f"tipo_lanz_{r_lanz}")
 
         str_fecha_ddmmaa = fecha_registro.strftime("%d%m%y")
         clave_alb_lanz = f"input_albaran_lanz_{r_lanz}"
@@ -880,9 +864,11 @@ if modo_app == "Control Lanzaderas":
                 prefijo_buscado = f"{letra_prefijo}{str_fecha_ddmmaa}-".upper()
                 siguiente_num = sum(1 for alb in st.session_state.df_registros["Albarán"] if str(alb).strip().upper().startswith(prefijo_buscado)) + 1
             st.session_state[clave_alb_lanz] = f"{letra_prefijo}{str_fecha_ddmmaa}-{siguiente_num}"
-            with col_tc2: albaran_carga = st.text_input("Nº Albarán", key=clave_alb_lanz)
+            with col_tc2:
+                albaran_carga = st.text_input("Nº Albarán", key=clave_alb_lanz)
         else:
-            with col_tc2: albaran_carga = st.text_input("Nº Albarán", placeholder="Ej: ALB-12345", key=f"input_albaran_custom_{r_lanz}")
+            with col_tc2:
+                albaran_carga = st.text_input("Nº Albarán", placeholder="Ej: ALB-12345", key=f"input_albaran_custom_{r_lanz}")
 
         with col_tc3:
             opcion_pallets_c = st.selectbox("Pallets Cargados", ["33", "26", "Otra cantidad"], key=f"opt_p_carg_{r_lanz}")
@@ -901,21 +887,13 @@ if modo_app == "Control Lanzaderas":
             if clave_ci_h not in st.session_state: st.session_state[clave_ci_h] = st.session_state[clave_cl_h]
             if clave_cf_h not in st.session_state: st.session_state[clave_cf_h] = st.session_state[clave_ci_h]
 
-            heredar_hora(
-                st.session_state[clave_cl_h],
-                [clave_ci_h, clave_cf_h],
-                f"prev_cl_h_{r_lanz}"
-            )
+            heredar_hora(st.session_state[clave_cl_h], [clave_ci_h, clave_cf_h], f"prev_cl_h_{r_lanz}")
 
             cl_lh, cl_lm = st.columns(2)
             with cl_lh: c_llegada_h = st.selectbox("Hora Llegada (Carga)", lista_horas, key=clave_cl_h)
             with cl_lm: c_llegada_m = st.selectbox("Minutos Llegada (Carga)", lista_minutos, index=0, key=f"cl_m_{r_lanz}")
 
-        heredar_hora(
-            st.session_state[clave_ci_h],
-            [clave_cf_h],
-            f"prev_ci_h_{r_lanz}"
-        )
+        heredar_hora(st.session_state[clave_ci_h], [clave_cf_h], f"prev_ci_h_{r_lanz}")
 
         ci_h, ci_im = st.columns(2)
         with ci_h: c_inicio_h = st.selectbox("Hora Inicio (Carga)", lista_horas, key=clave_ci_h)
@@ -1011,12 +989,9 @@ if modo_app == "Control Lanzaderas":
                 response = post_apps_script({"action": "update", "rows": nuevos_datos})
                 if response.status_code == 200:
                     st.success(f"✅ ¡Guardado en Google Sheets para **{matricula.upper()}**!")
-                    st.balloons()
-
                     st.session_state.modo_mat = "Seleccionar existente"
                     st.session_state.modo_carr_lanz = "Seleccionar existente"
                     st.session_state.reset_counter_lanz += 1
-
                     st.session_state.df_registros = cargar_registros_lanzaderas(forzar_refresco=True)
                     st.session_state.scroll_top = True
                     st.session_state.guardando_registro = False
@@ -1051,7 +1026,6 @@ elif modo_app == "Cargas de Cliente":
     else:
         st.subheader("📦 Nuevo Registro de Carga de Cliente")
 
-    if "modo_carr_cli" not in st.session_state: st.session_state.modo_carr_cli = "Seleccionar existente"
     carretilleros_actuales = obtener_lista_carretilleros()
 
     col_c1, col_c2 = st.columns(2)
@@ -1060,46 +1034,7 @@ elif modo_app == "Cargas de Cliente":
         transporte = st.text_input("Número de Transporte", placeholder="Ej: TR-98765", key=f"num_transporte_{r_cli}")
 
     with col_c2:
-        st.markdown('<p style="font-size: 14px; font-weight: 600; margin-bottom: 6px; color: inherit;">Carretillero(s)</p>', unsafe_allow_html=True)
-        clave_multi_cli = f"multi_carr_cli_{r_cli}"
-        clave_pendiente_cli = f"pendiente_carr_cli_{r_cli}"
-
-        if clave_pendiente_cli in st.session_state:
-            actuales_cli_previos = list(st.session_state.get(clave_multi_cli, []))
-            for c_nuevo in st.session_state.pop(clave_pendiente_cli):
-                if c_nuevo not in actuales_cli_previos:
-                    actuales_cli_previos.append(c_nuevo)
-            st.session_state[clave_multi_cli] = actuales_cli_previos
-
-        carretilleros_cli_sel = st.multiselect(
-            "Carretillero(s) (Cliente)",
-            carretilleros_actuales,
-            placeholder="Selecciona uno o varios",
-            label_visibility="collapsed",
-            key=clave_multi_cli
-        )
-        if st.session_state.modo_carr_cli == "➕ Añadir nuevo":
-            col_nc1, col_nc2 = st.columns([0.75, 0.25])
-            with col_nc1: nuevo_carr_cli = _normalizar_nombre_carr(st.text_input("Nombre", placeholder="Ej: J. Pérez", label_visibility="collapsed", key=f"input_nuevo_carr_cli_{r_cli}"))
-            with col_nc2: btn_add_carr_cli = st.button("Añadir", key=f"btn_guardar_nuevo_carr_cli_{r_cli}")
-            if btn_add_carr_cli and nuevo_carr_cli:
-                if nuevo_carr_cli not in st.session_state.carretilleros_extra:
-                    st.session_state.carretilleros_extra.append(nuevo_carr_cli)
-                st.session_state[clave_pendiente_cli] = [nuevo_carr_cli]
-                st.session_state.modo_carr_cli = "Seleccionar existente"
-                st.rerun()
-
-        nuevo_modo_carr_cli = st.radio(
-            "Modo Carretillero (Cliente)",
-            ["Seleccionar existente", "➕ Añadir nuevo"],
-            index=0 if st.session_state.modo_carr_cli == "Seleccionar existente" else 1,
-            horizontal=True,
-            label_visibility="collapsed",
-            key=f"radio_modo_carr_cli_{r_cli}"
-        )
-        if nuevo_modo_carr_cli != st.session_state.modo_carr_cli:
-            st.session_state.modo_carr_cli = nuevo_modo_carr_cli
-            st.rerun()
+        carretilleros_cli_sel = render_selector_carretilleros_multi("cli", r_cli, carretilleros_actuales)
 
         opcion_pallets_cli = st.selectbox(
             "Número de Pallets",
@@ -1119,11 +1054,7 @@ elif modo_app == "Cargas de Cliente":
     if clave_ci_cli_h not in st.session_state: st.session_state[clave_ci_cli_h] = 8
     if clave_cf_cli_h not in st.session_state: st.session_state[clave_cf_cli_h] = 9
 
-    heredar_hora(
-        st.session_state[clave_ph_h],
-        [clave_ci_cli_h, clave_cf_cli_h],
-        f"prev_ph_h_{r_cli}"
-    )
+    heredar_hora(st.session_state[clave_ph_h], [clave_ci_cli_h, clave_cf_cli_h], f"prev_ph_h_{r_cli}")
 
     c_ph1, c_ph2 = st.columns(2)
     with c_ph1: ph_h = st.selectbox("Hora Picada", lista_horas, key=clave_ph_h)
@@ -1179,11 +1110,8 @@ elif modo_app == "Cargas de Cliente":
                 response = post_apps_script({"action": "update_cliente", "rows": fila_cliente})
                 if response.status_code == 200:
                     st.success(f"✅ ¡Carga de cliente **{transporte.upper()}** guardada!")
-                    st.balloons()
-
                     st.session_state.modo_carr_cli = "Seleccionar existente"
                     st.session_state.reset_counter_cli += 1
-
                     st.session_state.df_clientes = cargar_registros_clientes(forzar_refresco=True)
                     st.session_state.scroll_top = True
                     st.session_state.guardando_registro = False
@@ -1218,24 +1146,27 @@ elif modo_app == "Producción":
     else:
         st.subheader("📦 Nuevo registro de Producción")
 
-    if "modo_carr_prod" not in st.session_state: st.session_state.modo_carr_prod = "Seleccionar existente"
+    if "modo_carr_prod" not in st.session_state:
+        st.session_state.modo_carr_prod = "Seleccionar existente"
     carretilleros_actuales = obtener_lista_carretilleros()
     clave_sel_prod = f"sel_carr_prod_{r_prod}"
 
     col_p1, col_p2 = st.columns(2)
-    with col_p1: fecha_prod = st.date_input("Fecha del Registro", value=fecha_hoy_local, key=f"f_prod_{r_prod}")
+    with col_p1:
+        fecha_prod = st.date_input("Fecha del Registro", value=fecha_hoy_local, key=f"f_prod_{r_prod}")
     with col_p2:
         st.markdown('<p style="font-size: 14px; font-weight: 600; margin-bottom: 6px; color: inherit;">Carretillero</p>', unsafe_allow_html=True)
         if st.session_state.modo_carr_prod == "Seleccionar existente":
             carretillero_prod = st.selectbox("Carretillero (Prod)", carretilleros_actuales, label_visibility="collapsed", key=clave_sel_prod)
         else:
             col_nc1, col_nc2 = st.columns([0.75, 0.25])
-            with col_nc1: nuevo_carr_prod = _normalizar_nombre_carr(st.text_input("Nombre", placeholder="Ej: J. Pérez", label_visibility="collapsed", key=f"input_nuevo_carr_prod_{r_prod}"))
-            with col_nc2: btn_add_carr_prod = st.button("Añadir", key=f"btn_guardar_nuevo_carr_prod_{r_prod}")
+            with col_nc1:
+                nuevo_carr_prod = _normalizar_nombre_carr(st.text_input("Nombre", placeholder="Ej: J. Pérez", label_visibility="collapsed", key=f"input_nuevo_carr_prod_{r_prod}"))
+            with col_nc2:
+                btn_add_carr_prod = st.button("Añadir", key=f"btn_guardar_nuevo_carr_prod_{r_prod}")
             if btn_add_carr_prod and nuevo_carr_prod:
                 if nuevo_carr_prod not in st.session_state.carretilleros_extra:
                     st.session_state.carretilleros_extra.append(nuevo_carr_prod)
-                st.success(f"¡'{nuevo_carr_prod}' añadido!")
                 st.session_state[clave_sel_prod] = nuevo_carr_prod
                 st.session_state.modo_carr_prod = "Seleccionar existente"
                 st.rerun()
@@ -1288,11 +1219,8 @@ elif modo_app == "Producción":
                 response = post_apps_script({"action": "update_produccion", "rows": fila_produccion})
                 if response.status_code == 200:
                     st.success("✅ ¡Registro de Producción guardado correctamente!")
-                    st.balloons()
-
                     st.session_state.modo_carr_prod = "Seleccionar existente"
                     st.session_state.reset_counter_prod += 1
-
                     st.session_state.df_produccion = cargar_registros_produccion(forzar_refresco=True)
                     st.session_state.scroll_top = True
                     st.session_state.guardando_registro = False
@@ -1376,10 +1304,12 @@ elif modo_app == "Reubicaciones, Compactaciones y NCT's":
 
     if activar_nct:
         st.markdown("#### 3. NCT's")
-        if "num_ncts" not in st.session_state: st.session_state.num_ncts = 1
+        if "num_ncts" not in st.session_state:
+            st.session_state.num_ncts = 1
 
         for i in range(st.session_state.num_ncts):
-            if st.session_state.num_ncts > 1: st.markdown(f"**NCT #{i + 1}**")
+            if st.session_state.num_ncts > 1:
+                st.markdown(f"**NCT #{i + 1}**")
 
             col_n1, col_n2, col_n3 = st.columns(3)
             with col_n1: pedido_nct = st.text_input("Nº de Pedido", placeholder="Ej: PED-1234", key=f"ped_nct_{r_reub}_{i}")
@@ -1390,16 +1320,16 @@ elif modo_app == "Reubicaciones, Compactaciones y NCT's":
             with col_nh: nct_h = st.selectbox("Horas Operación (NCT)", lista_horas_prod, index=0, key=f"nct_h_{r_reub}_{i}")
             with col_nm: nct_m = st.selectbox("Minutos Operación (NCT)", lista_minutos_15, index=0, key=f"nct_m_{r_reub}_{i}")
 
-            minutos_nct_totales = (nct_h * 60) + nct_m
             datos_ncts.append({
                 "indice": i + 1,
                 "pedido": pedido_nct.strip(),
                 "carretillero": _normalizar_nombre_carr(carr_nct),
                 "cajas": int(cajas_nct),
-                "tiempo": int(minutos_nct_totales)
+                "tiempo": int((nct_h * 60) + nct_m)
             })
 
-            if i < st.session_state.num_ncts - 1: st.markdown("---")
+            if i < st.session_state.num_ncts - 1:
+                st.markdown("---")
 
         col_btn_nct1, col_btn_nct2 = st.columns([0.4, 0.6])
         with col_btn_nct1:
@@ -1412,17 +1342,7 @@ elif modo_app == "Reubicaciones, Compactaciones y NCT's":
                     st.session_state.num_ncts -= 1
                     st.rerun()
 
-    with st.expander("➕ ¿Necesitas añadir un carretillero nuevo a la lista?"):
-        col_ex1, col_ex2 = st.columns([0.75, 0.25])
-        with col_ex1: nuevo_carr_general = _normalizar_nombre_carr(st.text_input("Nombre del carretillero", placeholder="Ej: F. Gómez", key=f"input_nuevo_carr_gen_{r_reub}"))
-        with col_ex2:
-            st.write("")
-            btn_add_gen = st.button("Añadir", key=f"btn_guardar_nuevo_gen_{r_reub}")
-        if btn_add_gen and nuevo_carr_general:
-            if nuevo_carr_general not in st.session_state.carretilleros_extra:
-                st.session_state.carretilleros_extra.append(nuevo_carr_general)
-                st.success(f"¡'{nuevo_carr_general}' añadido a los desplegables!")
-                st.rerun()
+    render_expander_nuevo_carr("reub", r_reub)
 
     st.divider()
     submitted_reub = st.button("Guardar Registro (Reub, Comp y NCT's)", disabled=st.session_state.guardando_registro, key=f"btn_sub_reub_{r_reub}")
@@ -1432,7 +1352,6 @@ elif modo_app == "Reubicaciones, Compactaciones y NCT's":
             st.warning("⚠️ Marca al menos uno de los tres apartados antes de guardar.")
         else:
             comp_tiene_datos = activar_comp and (bool(carrs_comp) or int(num_compactaciones) > 0 or minutos_compact_totales > 0)
-
             ncts_validas = []
             errores_reub = []
 
@@ -1475,11 +1394,9 @@ elif modo_app == "Reubicaciones, Compactaciones y NCT's":
                     str_carrs_reub = ", ".join(_separar_carretilleros(carrs_reub)) if activar_reub else ""
                     str_carrs_comp = ", ".join(_separar_carretilleros(carrs_comp)) if comp_tiene_datos else ""
                     fecha_str = fecha_reub.strftime("%Y-%m-%d")
-                    filas_a_enviar = []
-
                     primera_nct = ncts_validas[0] if ncts_validas else None
 
-                    filas_a_enviar.append([
+                    filas_a_enviar = [[
                         fecha_str,
                         turno_reub,
                         str_carrs_reub,
@@ -1491,7 +1408,7 @@ elif modo_app == "Reubicaciones, Compactaciones y NCT's":
                         primera_nct["pedido"] if primera_nct else "",
                         primera_nct["cajas"] if primera_nct else "",
                         primera_nct["tiempo"] if primera_nct else ""
-                    ])
+                    ]]
 
                     for extra_nct in ncts_validas[1:]:
                         filas_a_enviar.append([
@@ -1502,11 +1419,8 @@ elif modo_app == "Reubicaciones, Compactaciones y NCT's":
                     response = post_apps_script({"action": "update_reub", "rows": filas_a_enviar})
                     if response.status_code == 200:
                         st.success("✅ ¡Registro guardado correctamente en Google Sheets!")
-                        st.balloons()
-
                         st.session_state.num_ncts = 1
                         st.session_state.reset_counter_reub += 1
-
                         st.session_state.df_reub = cargar_registros_reub(forzar_refresco=True)
                         st.session_state.scroll_top = True
                         st.session_state.guardando_registro = False
@@ -1610,17 +1524,7 @@ elif modo_app == "Preparación Cargas":
 
     st.divider()
 
-    with st.expander("➕ ¿Necesitas añadir un carretillero nuevo a la lista?"):
-        col_ex1, col_ex2 = st.columns([0.75, 0.25])
-        with col_ex1: nuevo_carr_gen = _normalizar_nombre_carr(st.text_input("Nombre del carretillero", placeholder="Ej: F. Gómez", key=f"inp_carr_prep_gen_{r_prep}"))
-        with col_ex2:
-            st.write("")
-            btn_add_gen = st.button("Añadir", key=f"btn_add_prep_gen_{r_prep}")
-        if btn_add_gen and nuevo_carr_gen:
-            if nuevo_carr_gen not in st.session_state.carretilleros_extra:
-                st.session_state.carretilleros_extra.append(nuevo_carr_gen)
-                st.success(f"¡'{nuevo_carr_gen}' añadido a los desplegables!")
-                st.rerun()
+    render_expander_nuevo_carr("prep", r_prep)
 
     submitted_prep_cargas = st.button("Guardar Registro de Preparación de Cargas", disabled=st.session_state.guardando_registro, key=f"btn_sub_prep_{r_prep}")
 
@@ -1690,10 +1594,7 @@ elif modo_app == "Preparación Cargas":
                     response = post_apps_script({"action": "update_prep_cargas", "rows": fila_prep})
                     if response.status_code == 200:
                         st.success("✅ ¡Registro de Preparación de Cargas guardado correctamente!")
-                        st.balloons()
-
                         st.session_state.reset_counter_prep += 1
-
                         st.session_state.df_prep_cargas = cargar_registros_prep_cargas(forzar_refresco=True)
                         st.session_state.scroll_top = True
                         st.session_state.guardando_registro = False
@@ -1782,19 +1683,17 @@ elif modo_app == "Archivos del Turno":
                     }
 
                     if activar_subir_reub and archivo_reub_subido is not None:
-                        bytes_reub = archivo_reub_subido.getvalue()
                         payload_archivos["archivo_reub"] = {
                             "name": archivo_reub_subido.name,
                             "mime": archivo_reub_subido.type or "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-                            "data": base64.b64encode(bytes_reub).decode("utf-8")
+                            "data": base64.b64encode(archivo_reub_subido.getvalue()).decode("utf-8")
                         }
 
                     if activar_subir_comp and archivo_comp_subido is not None:
-                        bytes_comp = archivo_comp_subido.getvalue()
                         payload_archivos["archivo_comp"] = {
                             "name": archivo_comp_subido.name,
                             "mime": archivo_comp_subido.type or "image/jpeg",
-                            "data": base64.b64encode(bytes_comp).decode("utf-8")
+                            "data": base64.b64encode(archivo_comp_subido.getvalue()).decode("utf-8")
                         }
 
                     response = post_apps_script(payload_archivos, timeout_seg=40)
@@ -1802,10 +1701,7 @@ elif modo_app == "Archivos del Turno":
                         res_json = response.json()
                         if res_json.get("status") == "success":
                             st.success("✅ ¡Archivos subidos a Google Drive y enlaces registrados en 'Archivos Turno'!")
-                            st.balloons()
-
                             st.session_state.reset_counter_archivos += 1
-
                             st.session_state.df_archivos_turno = cargar_registros_archivos_turno(forzar_refresco=True)
                             st.session_state.scroll_top = True
                             st.session_state.guardando_registro = False
@@ -1904,13 +1800,12 @@ elif modo_app == "Registro de Horas":
 
         lista_completa_carrs = obtener_lista_carretilleros()
 
-        periodos_set = set()
-        for df_tmp in dfs_fuente:
-            if df_tmp is not None and not df_tmp.empty and "Fecha Registro" in df_tmp.columns:
-                for f_val in df_tmp["Fecha Registro"].dropna():
-                    p = _extraer_mes_anio(f_val)
-                    if p:
-                        periodos_set.add(p)
+        periodos_set = {
+            p for df_tmp in dfs_fuente
+            if df_tmp is not None and not df_tmp.empty and "Fecha Registro" in df_tmp.columns
+            for f_val in df_tmp["Fecha Registro"].dropna()
+            for p in [_extraer_mes_anio(f_val)] if p
+        }
 
         periodo_actual_defecto = f"{MESES_ES[fecha_hoy_local.month - 1]} {fecha_hoy_local.year}"
         periodos_lista = sorted(list(periodos_set))
@@ -1931,20 +1826,17 @@ elif modo_app == "Registro de Horas":
         filas_prep_pt = _filtrar_df_periodo_turno(st.session_state.df_prep_cargas, periodo_sel, turno_sel)
         todas_filas_pt = filas_lanz_pt + filas_cli_pt + filas_prod_pt + filas_reub_pt + filas_prep_pt
 
-        semanas_set = {
-            sem_v for _, row in todas_filas_pt
-            for sem_v in [_obtener_semana_registro(row)] if sem_v
-        }
+        semanas_set = {sem_v for _, _, sem_v, _ in todas_filas_pt if sem_v}
         semanas_lista = ["Todas"] + sorted(list(semanas_set), key=lambda x: (not x.isdigit(), int(x) if x.isdigit() else 0, x))
 
         col_f3, col_f4 = st.columns(2)
         with col_f3:
             semana_sel = st.selectbox("Semana", semanas_lista)
 
+        sem_filtro = str(semana_sel).strip()
         dias_filtrados_set = {
-            dia_v for _, row in todas_filas_pt
-            if semana_sel == "Todas" or _obtener_semana_registro(row) == str(semana_sel).strip()
-            for dia_v in [_obtener_dia_registro(row)] if dia_v
+            dia_v for _, _, sem_v, dia_v in todas_filas_pt
+            if (semana_sel == "Todas" or sem_v == sem_filtro) and dia_v
         }
         dias_lista = ["Todos"] + sorted(list(dias_filtrados_set))
         with col_f4:
