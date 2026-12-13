@@ -367,6 +367,17 @@ def _separar_carretilleros(valor):
             vistos.append(nombre)
     return vistos
 
+def _es_vacio_o_nan(val):
+    if val is None:
+        return True
+    try:
+        if pd.isna(val):
+            return True
+    except Exception:
+        pass
+    s = str(val).strip().lower()
+    return s in ("", "nan", "none", "<na>", "nat")
+
 def _letra_col_a_idx(letra):
     s = str(letra or "").strip().upper()
     idx = 0
@@ -394,7 +405,7 @@ def _obtener_valor_por_letra(row, letra, candidatos_alias=None, defecto=""):
 
 def _obtener_valor_alias(row, candidatos, defecto=""):
     for col in candidatos:
-        if col in row and row.get(col) not in (None, ""):
+        if col in row and not _es_vacio_o_nan(row.get(col)):
             return row.get(col)
     return defecto
 
@@ -561,7 +572,7 @@ def _hora_a_min_operativos(texto_hora):
         return None
 
 def _a_numero(valor):
-    if valor is None or valor == "":
+    if _es_vacio_o_nan(valor):
         return 0.0
     try:
         s = str(valor).replace(",", ".").strip()
@@ -582,7 +593,7 @@ def _obtener_semana_registro(row):
 
 def _obtener_dia_registro(row):
     val = row.get("Fecha Registro", "")
-    if val is None or str(val).strip() == "":
+    if _es_vacio_o_nan(val):
         return ""
     if isinstance(val, (datetime, pd.Timestamp)):
         dt = val.to_pydatetime() if isinstance(val, pd.Timestamp) else val
