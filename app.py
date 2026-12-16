@@ -2345,7 +2345,7 @@ elif modo_app == "Incidencias":
 
                 destinatarios_inc = [
                     "carlos.alias@azentis.es",
-                    "patrick.blodeau@azentis.es",
+                    "patrick.blondeau@azentis.es",
                     "mariajose.cabeza@azentis.es",
                     "carlos.diaz@azentis.es"
                 ]
