@@ -186,6 +186,10 @@ COLS_NECESARIAS_ARCHIVOS_TURNO = [
     "Fecha Registro", "Mes", "Dia", "Semana", "Turno", "Archivo Reub.", "Archivo Comp."
 ]
 
+COLS_NECESARIAS_INCIDENCIAS = [
+    "Fecha Registro", "Mes", "Semana", "Día", "Incidencia"
+]
+
 zona_espana = timezone(timedelta(hours=1))
 ahora_local = datetime.now(zona_espana)
 fecha_hoy_local = ahora_local.date()
@@ -286,6 +290,7 @@ if "cache_version_hojas" not in st.session_state:
         "leer_reub": 0,
         "leer_prep_cargas": 0,
         "leer_archivos_turno": 0,
+        "leer_incidencias": 0,
     }
 
 def leer_hoja_segura(action_name, cols_esperadas, forzar_refresco=False):
@@ -312,7 +317,13 @@ def cargar_registros_prep_cargas(forzar_refresco=False):
 def cargar_registros_archivos_turno(forzar_refresco=False):
     return leer_hoja_segura("leer_archivos_turno", COLS_NECESARIAS_ARCHIVOS_TURNO, forzar_refresco=forzar_refresco)
 
-for _df_key in ["df_registros", "df_clientes", "df_produccion", "df_reub", "df_prep_cargas", "df_archivos_turno"]:
+def cargar_registros_incidencias(forzar_refresco=False):
+    return leer_hoja_segura("leer_incidencias", COLS_NECESARIAS_INCIDENCIAS, forzar_refresco=forzar_refresco)
+
+for _df_key in [
+    "df_registros", "df_clientes", "df_produccion", "df_reub",
+    "df_prep_cargas", "df_archivos_turno", "df_incidencias"
+]:
     if _df_key not in st.session_state:
         st.session_state[_df_key] = None
 
@@ -322,6 +333,7 @@ for _sec_key in [
     "reset_counter_prod",
     "reset_counter_reub",
     "reset_counter_prep",
+    "reset_counter_inc",
 ]:
     if _sec_key not in st.session_state:
         st.session_state[_sec_key] = 0
@@ -705,7 +717,6 @@ def calcular_matrices_mensuales(
             return False
         return True
 
-    # 1. Lanzaderas (Horas + Pallets divididos entre carretilleros de la operación)
     if filas_lanz:
         grupos = {}
         for idx, row, sem_reg, dia_reg in filas_lanz:
@@ -767,7 +778,6 @@ def calcular_matrices_mensuales(
                     dur_horas = max(0, ev["min_fin"] - ev["min_ini"]) / 60.0
                     _sumar_a_matriz(matriz_horas, "Muelles", ev["carrs"], dur_horas, dividir_entre_carrs=False)
 
-    # 2. Clientes (Horas + Pallets divididos entre carretilleros)
     for _, row, sem_reg, dia_reg in filas_cli:
         if not pasa_sem_dia(sem_reg, dia_reg):
             continue
@@ -781,7 +791,6 @@ def calcular_matrices_mensuales(
                 m_fin += 24 * 60
             _sumar_a_matriz(matriz_horas, "Muelles", carrs, max(0, m_fin - m_ini) / 60.0, dividir_entre_carrs=False)
 
-    # 3. Producción unificada (Pallets Producción + Tiempo Producción)
     for _, row, sem_reg, dia_reg in filas_prod:
         if not pasa_sem_dia(sem_reg, dia_reg):
             continue
@@ -789,7 +798,6 @@ def calcular_matrices_mensuales(
         _sumar_a_matriz(matriz_horas, "Producción", carrs, _a_numero(row.get("Tiempo Producción", 0)) / 60.0, dividir_entre_carrs=False)
         _sumar_a_matriz(matriz_pallets, "Producción", carrs, _a_numero(row.get("Pallets Producción", 0)), dividir_entre_carrs=True)
 
-    # 4. Reubicaciones, Compactaciones y NCT's
     for _, row, sem_reg, dia_reg in filas_reub:
         if not pasa_sem_dia(sem_reg, dia_reg):
             continue
@@ -828,7 +836,6 @@ def calcular_matrices_mensuales(
         _sumar_a_matriz(matriz_horas, "Compactaciones", _separar_carretilleros(val_carr_c), _a_numero(val_tiempo_c) / 60.0, dividir_entre_carrs=False)
         _sumar_a_matriz(matriz_horas, "NCT's", _separar_carretilleros(val_carr_n), _a_numero(val_tiempo_n) / 60.0, dividir_entre_carrs=False)
 
-    # 5. Preparación Cargas (Horas + Pallets de Cliente, Mailing y Persán divididos entre carretilleros)
     bloques_prep = [
         ("G", ["Carre Cliente"], "H", ["Tiempo Prep. Clien"], "F", ["Nº Pts Cliente"]),
         ("K", ["Carre Mailing"], "L", ["Tiempo Prep. Mail"], "J", ["Nº Pts Mail"]),
@@ -1121,6 +1128,22 @@ if seccion_op_elegida != st.session_state.prev_operativa:
         st.session_state.acceso_horas_ok = False
         st.session_state.expira_horas_en = None
     st.session_state.modo_app = seccion_op_elegida
+    st.session_state.privada_select_version += 1
+    st.rerun()
+
+st.sidebar.divider()
+st.sidebar.markdown("<p style='font-size: 13px; font-weight: 700; color: #555555; margin-bottom: 6px;'>Incidencias</p>", unsafe_allow_html=True)
+es_modo_inc = (st.session_state.modo_app == "Incidencias")
+if st.sidebar.button(
+    "🚨 Incidencias" + (" (Activa)" if es_modo_inc else ""),
+    use_container_width=True,
+    type="primary" if es_modo_inc else "secondary",
+    key="btn_sidebar_incidencias"
+):
+    if st.session_state.modo_app == "Registro de Horas":
+        st.session_state.acceso_horas_ok = False
+        st.session_state.expira_horas_en = None
+    st.session_state.modo_app = "Incidencias"
     st.session_state.privada_select_version += 1
     st.rerun()
 
@@ -2196,6 +2219,148 @@ elif modo_app == "Enviar correo":
                 st.error(f"❌ Error al enviar el correo: {e}")
             finally:
                 st.session_state.guardando_registro = False
+
+
+# ==============================================================================
+# SECCIÓN 7: INCIDENCIAS
+# ==============================================================================
+elif modo_app == "Incidencias":
+    if st.session_state.df_incidencias is None:
+        with st.spinner("Cargando historial de Incidencias..."):
+            st.session_state.df_incidencias = cargar_registros_incidencias()
+
+    r_inc = st.session_state.reset_counter_inc
+    fecha_auto_inc, turno_auto_inc = obtener_fecha_y_turno_operativo(datetime.now(zona_espana))
+    idx_turno_auto = TURNOS_LISTA.index(turno_auto_inc) if turno_auto_inc in TURNOS_LISTA else 0
+    carretilleros_actuales = obtener_lista_carretilleros()
+
+    st.subheader("🚨 Registro de Incidencias")
+    st.caption(
+        "Se genera un bloc de notas (.txt) en Google Drive con los archivos/fotos adjuntos al final, "
+        "se guarda el enlace en la hoja 'Incidencias' y se envía directamente a los destinatarios configurados."
+    )
+
+    tab_fecha, tab_turno, tab_firma, tab_incidencia = st.tabs([
+        "📅 Fecha",
+        "🕒 Turno",
+        "Nombre de quién la firma",
+        "📝 Incidencia y adjuntos"
+    ])
+
+    with tab_fecha:
+        st.info(f"Detección automática de fecha: **{fecha_auto_inc.strftime('%d/%m/%Y')}** (Turno detectado: **{turno_auto_inc}**)")
+        fecha_inc = st.date_input("Fecha", value=fecha_auto_inc, key=f"f_inc_{r_inc}")
+
+    with tab_turno:
+        st.info(f"Detección automática de turno según hora actual: **{turno_auto_inc}**")
+        turno_inc = st.selectbox("Turno", TURNOS_LISTA, index=idx_turno_auto, key=f"t_inc_{r_inc}")
+
+    with tab_firma:
+        st.markdown("#### Nombre de quién la firma")
+        modo_firma = st.radio(
+            "¿Cómo deseas indicar el nombre de quién la firma?",
+            ["Seleccionar de la lista", "Escribir nombre manualmente"],
+            horizontal=True,
+            key=f"modo_firma_inc_{r_inc}"
+        )
+        if modo_firma == "Seleccionar de la lista":
+            firmante_inc = st.selectbox(
+                "Nombre de quién la firma",
+                [""] + carretilleros_actuales,
+                key=f"sel_firma_inc_{r_inc}"
+            )
+        else:
+            firmante_inc = st.text_input(
+                "Nombre de quién la firma",
+                placeholder="Ej: Carlos Alías",
+                key=f"txt_firma_inc_{r_inc}"
+            ).strip()
+
+    with tab_incidencia:
+        texto_inc = st.text_area(
+            "Incidencia",
+            height=220,
+            placeholder="Escribe aquí el detalle completo de la incidencia...",
+            key=f"area_inc_{r_inc}"
+        )
+        archivos_inc = st.file_uploader(
+            "Adjuntar archivos o fotos",
+            accept_multiple_files=True,
+            key=f"up_archivos_inc_{r_inc}"
+        )
+
+    st.divider()
+    enviar_inc_btn = st.button(
+        "💾 Guardar Incidencia y Enviar",
+        disabled=st.session_state.guardando_registro,
+        key=f"btn_guardar_inc_{r_inc}"
+    )
+
+    if enviar_inc_btn:
+        firmante_limpio = _normalizar_nombre_carr(firmante_inc)
+        errores_inc = []
+        if not firmante_limpio:
+            errores_inc.append("Debes indicar el 'Nombre de quién la firma'.")
+        if not texto_inc or not texto_inc.strip():
+            errores_inc.append("Debes escribir el texto de la incidencia.")
+
+        if errores_inc:
+            for err in errores_inc:
+                st.error(f"❌ {err}")
+        else:
+            st.session_state.guardando_registro = True
+            try:
+                adjuntos_payload = []
+                for f_adj in (archivos_inc or []):
+                    adjuntos_payload.append({
+                        "name": f_adj.name,
+                        "mime": f_adj.type or "application/octet-stream",
+                        "data": base64.b64encode(f_adj.getvalue()).decode("utf-8")
+                    })
+
+                destinatarios_inc = [
+                    "carlos.alias@azentis.es",
+                    "patrick.blodeau@azentis.es",
+                    "mariajose.cabeza@azentis.es",
+                    "carlos.diaz@azentis.es"
+                ]
+
+                with st.spinner("Generando bloc de notas en Google Drive, guardando en 'Incidencias' y enviando correo..."):
+                    resp_inc = post_apps_script({
+                        "action": "registrar_incidencia",
+                        "fecha": fecha_inc.strftime("%Y-%m-%d"),
+                        "turno": turno_inc,
+                        "firmante": firmante_limpio,
+                        "incidencia": texto_inc.strip(),
+                        "adjuntos": adjuntos_payload,
+                        "to": ", ".join(destinatarios_inc)
+                    }, timeout_seg=45)
+
+                if resp_inc.status_code == 200:
+                    data_inc = resp_inc.json()
+                    if data_inc.get("status") == "success":
+                        st.success("✅ Incidencia registrada, bloc de notas alojado en Drive y correo enviado.")
+                        st.session_state.reset_counter_inc += 1
+                        st.session_state.df_incidencias = cargar_registros_incidencias(forzar_refresco=True)
+                        st.session_state.scroll_top = True
+                        st.session_state.guardando_registro = False
+                        st.rerun()
+                    else:
+                        st.session_state.guardando_registro = False
+                        st.error(f"❌ Error en Apps Script: {data_inc.get('message', resp_inc.text)}")
+                else:
+                    st.session_state.guardando_registro = False
+                    st.error(f"❌ Error HTTP al guardar la incidencia: {resp_inc.text}")
+            except Exception as e:
+                st.session_state.guardando_registro = False
+                st.error(f"❌ Error al procesar la incidencia: {e}")
+
+    st.divider()
+    st.subheader("📊 Últimas 5 Incidencias")
+    if st.session_state.df_incidencias is not None and not st.session_state.df_incidencias.empty:
+        st.dataframe(st.session_state.df_incidencias.tail(5), use_container_width=True)
+    else:
+        st.info("Aún no hay incidencias registradas.")
 
 
 # ==============================================================================
