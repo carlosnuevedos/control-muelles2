@@ -232,6 +232,41 @@ def post_apps_script(payload, max_reintentos=2, timeout_seg=25):
 
     raise ultimo_error
 
+def render_estado_guardando(placeholder, texto="Guardando registro..."):
+    placeholder.markdown(
+        f"""
+        <div style="
+            display: inline-flex;
+            align-items: center;
+            gap: 10px;
+            padding: 10px 16px;
+            margin: 8px 0;
+            border-radius: 10px;
+            background-color: rgba(255, 193, 7, 0.14);
+            border: 1px solid rgba(255, 193, 7, 0.45);
+            font-weight: 600;
+            font-size: 14px;
+        ">
+            <span style="
+                width: 16px;
+                height: 16px;
+                border: 2.5px solid rgba(0, 0, 0, 0.18);
+                border-top-color: #d97706;
+                border-radius: 50%;
+                display: inline-block;
+                animation: spinGuardando 0.8s linear infinite;
+            "></span>
+            <span>{texto}</span>
+        </div>
+        <style>
+            @keyframes spinGuardando {{
+                to {{ transform: rotate(360deg); }}
+            }}
+        </style>
+        """,
+        unsafe_allow_html=True
+    )
+
 # --- FUNCIONES DE LECTURA ROBUSTAS CON CACHÉ ---
 def procesar_filas_hoja(raw_rows, cols_esperadas):
     if not raw_rows or len(raw_rows) <= 4:
@@ -1325,6 +1360,7 @@ if modo_app == "Control Lanzaderas":
 
     incidencias = st.text_area("Incidencias Generales (opcional)", key=f"incidencias_input_lanz_{r_lanz}")
     submitted_lanz = st.button("Guardar Registros (Lanzaderas)", disabled=st.session_state.guardando_registro, key=f"btn_sub_lanz_{r_lanz}")
+    estado_guardando_lanz = st.empty()
 
     if submitted_lanz:
         str_carrs_lanz = ", ".join(_separar_carretilleros(carretilleros_lanz_sel)).strip()
@@ -1371,6 +1407,7 @@ if modo_app == "Control Lanzaderas":
                 st.error(f"❌ {err}")
         else:
             st.session_state.guardando_registro = True
+            render_estado_guardando(estado_guardando_lanz, "Guardando registro de lanzadera...")
             try:
                 nuevos_datos = []
                 min_esp_d = _delta_min_reloj(d_llegada_h, d_llegada_m, d_inicio_h, d_inicio_m) if activar_descarga else 0
@@ -1407,6 +1444,7 @@ if modo_app == "Control Lanzaderas":
                 if response.status_code == 200:
                     data_r = response.json()
                     if data_r.get("status") == "success":
+                        estado_guardando_lanz.empty()
                         st.success(f"✅ ¡Guardado en Google Sheets para **{matricula.upper()}**!")
                         st.session_state.modo_mat = "Seleccionar existente"
                         st.session_state.modo_carr_lanz = "Seleccionar existente"
@@ -1416,12 +1454,15 @@ if modo_app == "Control Lanzaderas":
                         st.session_state.guardando_registro = False
                         st.rerun()
                     else:
+                        estado_guardando_lanz.empty()
                         st.session_state.guardando_registro = False
                         st.error(f"❌ Error en Apps Script: {data_r.get('message', response.text)}")
                 else:
+                    estado_guardando_lanz.empty()
                     st.session_state.guardando_registro = False
                     st.error(f"❌ Error al conectar con Google Sheets: {response.text}")
             except Exception as e:
+                estado_guardando_lanz.empty()
                 st.session_state.guardando_registro = False
                 st.error(f"❌ Error: {e}")
 
@@ -1493,6 +1534,7 @@ elif modo_app == "Cargas de Cliente":
     opcion_etiquetas = st.selectbox("¿Lleva etiquetas?", ["", "Sí", "No"], key=f"opt_etiquetas_{r_cli}")
     incidencias_cli = st.text_area("Incidencias (opcional)", key=f"inc_cli_{r_cli}")
     submitted_cli = st.button("Guardar Carga de Cliente", disabled=st.session_state.guardando_registro, key=f"btn_sub_cli_{r_cli}")
+    estado_guardando_cli = st.empty()
 
     if submitted_cli:
         str_carrs_cli = ", ".join(_separar_carretilleros(carretilleros_cli_sel)).strip()
@@ -1520,6 +1562,7 @@ elif modo_app == "Cargas de Cliente":
                 st.error(f"❌ {err}")
         else:
             st.session_state.guardando_registro = True
+            render_estado_guardando(estado_guardando_cli, "Guardando carga de cliente...")
             try:
                 min_op_cli = _delta_min_reloj(ci_h, ci_m, cf_h, cf_m)
                 min_esp_tot_cli = _delta_min_reloj(ph_h, ph_m, ci_h, ci_m) + min_op_cli
@@ -1533,6 +1576,7 @@ elif modo_app == "Cargas de Cliente":
                 if response.status_code == 200:
                     data_r = response.json()
                     if data_r.get("status") == "success":
+                        estado_guardando_cli.empty()
                         st.success(f"✅ ¡Carga de cliente **{transporte.upper()}** guardada!")
                         st.session_state.modo_carr_cli = "Seleccionar existente"
                         st.session_state.reset_counter_cli += 1
@@ -1541,12 +1585,15 @@ elif modo_app == "Cargas de Cliente":
                         st.session_state.guardando_registro = False
                         st.rerun()
                     else:
+                        estado_guardando_cli.empty()
                         st.session_state.guardando_registro = False
                         st.error(f"❌ Error en Apps Script: {data_r.get('message', response.text)}")
                 else:
+                    estado_guardando_cli.empty()
                     st.session_state.guardando_registro = False
                     st.error(f"❌ Error al conectar con Google Sheets: {response.text}")
             except Exception as e:
+                estado_guardando_cli.empty()
                 st.session_state.guardando_registro = False
                 st.error(f"❌ Error: {e}")
 
@@ -1617,6 +1664,7 @@ elif modo_app == "Producción":
     minutos_produccion_totales = (tp_h * 60) + tp_m
 
     submitted_prod = st.button("Guardar Registro de Producción", disabled=st.session_state.guardando_registro, key=f"btn_sub_prod_{r_prod}")
+    estado_guardando_prod = st.empty()
 
     if submitted_prod:
         carr_limpio = _normalizar_nombre_carr(carretillero_prod)
@@ -1634,6 +1682,7 @@ elif modo_app == "Producción":
                 st.error(f"❌ {err}")
         else:
             st.session_state.guardando_registro = True
+            render_estado_guardando(estado_guardando_prod, "Guardando registro de producción...")
             try:
                 fila_produccion = [[
                     fecha_prod.strftime("%Y-%m-%d"),
@@ -1647,6 +1696,7 @@ elif modo_app == "Producción":
                 if response.status_code == 200:
                     data_r = response.json()
                     if data_r.get("status") == "success":
+                        estado_guardando_prod.empty()
                         st.success("✅ ¡Registro de Producción guardado correctamente!")
                         st.session_state.modo_carr_prod = "Seleccionar existente"
                         st.session_state.reset_counter_prod += 1
@@ -1655,12 +1705,15 @@ elif modo_app == "Producción":
                         st.session_state.guardando_registro = False
                         st.rerun()
                     else:
+                        estado_guardando_prod.empty()
                         st.session_state.guardando_registro = False
                         st.error(f"❌ Error en Apps Script: {data_r.get('message', response.text)}")
                 else:
+                    estado_guardando_prod.empty()
                     st.session_state.guardando_registro = False
                     st.error(f"❌ Error al conectar con Google Sheets: {response.text}")
             except Exception as e:
+                estado_guardando_prod.empty()
                 st.session_state.guardando_registro = False
                 st.error(f"❌ Error al procesar: {e}")
 
@@ -1800,6 +1853,7 @@ elif modo_app == "Reubicaciones, Compactaciones y NCT's":
 
     st.divider()
     submitted_reub = st.button("Guardar Registro (Reub, Comp, NCT's y Archivos)", disabled=st.session_state.guardando_registro, key=f"btn_sub_reub_{r_reub}")
+    estado_guardando_reub = st.empty()
 
     if submitted_reub:
         tiene_archivos_marcados = activar_subir_reub or activar_subir_comp
@@ -1856,6 +1910,7 @@ elif modo_app == "Reubicaciones, Compactaciones y NCT's":
                 st.warning("⚠️ Has marcado uno o más apartados pero no se han rellenado datos ni adjuntado archivos; no se enviará nada a Google Sheets.")
             else:
                 st.session_state.guardando_registro = True
+                render_estado_guardando(estado_guardando_reub, "Guardando en Google Sheets y subiendo archivos...")
                 try:
                     fecha_str = fecha_reub.strftime("%Y-%m-%d")
                     mensajes_ok = []
@@ -1927,6 +1982,7 @@ elif modo_app == "Reubicaciones, Compactaciones y NCT's":
                             mensajes_ok.append("archivos subidos a Google Drive y registrados en 'Archivos Turno'")
                             st.session_state.df_archivos_turno = cargar_registros_archivos_turno(forzar_refresco=True)
 
+                    estado_guardando_reub.empty()
                     st.success("✅ ¡" + " y ".join(mensajes_ok).capitalize() + "!")
                     st.session_state.num_ncts = 1
                     st.session_state.reset_counter_reub += 1
@@ -1934,6 +1990,7 @@ elif modo_app == "Reubicaciones, Compactaciones y NCT's":
                     st.session_state.guardando_registro = False
                     st.rerun()
                 except Exception as e:
+                    estado_guardando_reub.empty()
                     st.session_state.guardando_registro = False
                     st.error(f"❌ Error al procesar: {e}")
 
@@ -2032,6 +2089,7 @@ elif modo_app == "Preparación Cargas":
     render_expander_nuevo_carr("prep", r_prep)
 
     submitted_prep_cargas = st.button("Guardar Registro de Preparación de Cargas", disabled=st.session_state.guardando_registro, key=f"btn_sub_prep_{r_prep}")
+    estado_guardando_prep = st.empty()
 
     if submitted_prep_cargas:
         if not activar_prep_cli and not activar_prep_mail and not activar_prep_persan:
@@ -2080,6 +2138,7 @@ elif modo_app == "Preparación Cargas":
                     st.error(f"❌ {err}")
             else:
                 st.session_state.guardando_registro = True
+                render_estado_guardando(estado_guardando_prep, "Guardando preparación de cargas...")
                 try:
                     fila_prep = [[
                         fecha_prep.strftime("%Y-%m-%d"),
@@ -2100,6 +2159,7 @@ elif modo_app == "Preparación Cargas":
                     if response.status_code == 200:
                         data_r = response.json()
                         if data_r.get("status") == "success":
+                            estado_guardando_prep.empty()
                             st.success("✅ ¡Registro de Preparación de Cargas guardado correctamente!")
                             st.session_state.reset_counter_prep += 1
                             st.session_state.df_prep_cargas = cargar_registros_prep_cargas(forzar_refresco=True)
@@ -2107,12 +2167,15 @@ elif modo_app == "Preparación Cargas":
                             st.session_state.guardando_registro = False
                             st.rerun()
                         else:
+                            estado_guardando_prep.empty()
                             st.session_state.guardando_registro = False
                             st.error(f"❌ Error en Apps Script: {data_r.get('message', response.text)}")
                     else:
+                        estado_guardando_prep.empty()
                         st.session_state.guardando_registro = False
                         st.error(f"❌ Error al conectar con Google Sheets: {response.text}")
                 except Exception as e:
+                    estado_guardando_prep.empty()
                     st.session_state.guardando_registro = False
                     st.error(f"❌ Error al procesar: {e}")
 
@@ -2209,6 +2272,7 @@ elif modo_app == "Enviar correo":
         disabled=st.session_state.guardando_registro,
         key="btn_enviar_resumen_correo"
     )
+    estado_guardando_correo = st.empty()
 
     if enviar_btn:
         lista_dest = [d.strip() for d in str(destinatarios_input).split(",") if d.strip()]
@@ -2217,6 +2281,7 @@ elif modo_app == "Enviar correo":
             st.error("❌ Introduce al menos una dirección de correo válida.")
         else:
             st.session_state.guardando_registro = True
+            render_estado_guardando(estado_guardando_correo, "Enviando resumen por correo...")
             try:
                 texto_a_enviar = st.session_state.get("preview_cuerpo_correo", cuerpo_resumen)
                 adjuntos_payload = archivos_turno_correo if adjuntar_archivos_drive else []
@@ -2234,15 +2299,20 @@ elif modo_app == "Enviar correo":
                 if resp.status_code == 200:
                     data_resp = resp.json()
                     if data_resp.get("status") == "success":
+                        estado_guardando_correo.empty()
                         msg_cc = f" (CC: {', '.join(lista_cc)})" if lista_cc else ""
                         st.success(f"✅ Correo enviado a **{', '.join(lista_dest)}**{msg_cc}.")
                     else:
+                        estado_guardando_correo.empty()
                         st.error(f"❌ Error al enviar el correo: {data_resp.get('message', resp.text)}")
                 else:
+                    estado_guardando_correo.empty()
                     st.error(f"❌ Error de conexión con Apps Script: {resp.text}")
             except Exception as e:
+                estado_guardando_correo.empty()
                 st.error(f"❌ Error al enviar el correo: {e}")
             finally:
+                estado_guardando_correo.empty()
                 st.session_state.guardando_registro = False
 
 
@@ -2320,6 +2390,7 @@ elif modo_app == "Incidencias":
         disabled=st.session_state.guardando_registro,
         key=f"btn_guardar_inc_{r_inc}"
     )
+    estado_guardando_inc = st.empty()
 
     if enviar_inc_btn:
         firmante_limpio = _normalizar_nombre_carr(firmante_inc)
@@ -2334,6 +2405,7 @@ elif modo_app == "Incidencias":
                 st.error(f"❌ {err}")
         else:
             st.session_state.guardando_registro = True
+            render_estado_guardando(estado_guardando_inc, "Guardando incidencia, generando .txt y enviando correo...")
             try:
                 adjuntos_payload = []
                 for f_adj in (archivos_inc or []):
@@ -2364,6 +2436,7 @@ elif modo_app == "Incidencias":
                 if resp_inc.status_code == 200:
                     data_inc = resp_inc.json()
                     if data_inc.get("status") == "success":
+                        estado_guardando_inc.empty()
                         st.success("✅ Incidencia registrada, bloc de notas alojado en Drive y correo enviado.")
                         st.session_state.reset_counter_inc += 1
                         st.session_state.df_incidencias = cargar_registros_incidencias(forzar_refresco=True)
@@ -2371,12 +2444,15 @@ elif modo_app == "Incidencias":
                         st.session_state.guardando_registro = False
                         st.rerun()
                     else:
+                        estado_guardando_inc.empty()
                         st.session_state.guardando_registro = False
                         st.error(f"❌ Error en Apps Script: {data_inc.get('message', resp_inc.text)}")
                 else:
+                    estado_guardando_inc.empty()
                     st.session_state.guardando_registro = False
                     st.error(f"❌ Error HTTP al guardar la incidencia: {resp_inc.text}")
             except Exception as e:
+                estado_guardando_inc.empty()
                 st.session_state.guardando_registro = False
                 st.error(f"❌ Error al procesar la incidencia: {e}")
 
