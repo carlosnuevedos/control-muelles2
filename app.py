@@ -2109,8 +2109,14 @@ elif modo_app == "Enviar correo":
 
     destinatarios_input = st.text_input(
         "Destinatarios (separados por coma)",
-        value="carlos.alias@azentis.es",
+        value="tpinilla@persan.es, famodeo@persan.es, amorales@persan.es, cmoreno@persan.es, jretamero@persan.es",
         key="destinatarios_resumen_correo"
+    )
+
+    cc_input = st.text_input(
+        "CC / Con copia (separados por coma)",
+        value="azentislogistica.persanlared@azentis.es",
+        key="cc_resumen_correo"
     )
 
     archivos_turno_correo = obtener_archivos_turno_para_correo(
@@ -2158,6 +2164,7 @@ elif modo_app == "Enviar correo":
 
     if enviar_btn:
         lista_dest = [d.strip() for d in str(destinatarios_input).split(",") if d.strip()]
+        lista_cc = [c.strip() for c in str(cc_input).split(",") if c.strip()]
         if not lista_dest:
             st.error("❌ Introduce al menos una dirección de correo válida.")
         else:
@@ -2169,6 +2176,7 @@ elif modo_app == "Enviar correo":
                     resp = post_apps_script({
                         "action": "enviar_resumen_turno",
                         "to": ", ".join(lista_dest),
+                        "cc": ", ".join(lista_cc),
                         "subject": asunto_correo,
                         "body": texto_a_enviar,
                         "attachments": adjuntos_payload,
@@ -2178,7 +2186,8 @@ elif modo_app == "Enviar correo":
                 if resp.status_code == 200:
                     data_resp = resp.json()
                     if data_resp.get("status") == "success":
-                        st.success(f"✅ Correo enviado a **{', '.join(lista_dest)}**.")
+                        msg_cc = f" (CC: {', '.join(lista_cc)})" if lista_cc else ""
+                        st.success(f"✅ Correo enviado a **{', '.join(lista_dest)}**{msg_cc}.")
                     else:
                         st.error(f"❌ Error al enviar el correo: {data_resp.get('message', resp.text)}")
                 else:
