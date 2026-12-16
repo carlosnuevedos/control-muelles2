@@ -187,7 +187,7 @@ COLS_NECESARIAS_ARCHIVOS_TURNO = [
 ]
 
 COLS_NECESARIAS_INCIDENCIAS = [
-    "Fecha Registro", "Mes", "Semana", "Día", "Incidencia"
+    "Fecha Registro", "Mes", "Semana", "Día", "Turno", "Firmante", "Incidencia", "Enlace TXT"
 ]
 
 zona_espana = timezone(timedelta(hours=1))
@@ -277,7 +277,9 @@ def leer_hoja_cacheada(action_name, cols_esperadas, version_token=0):
     try:
         response = post_apps_script({"action": action_name}, max_reintentos=1, timeout_seg=20)
         if response.status_code == 200:
-            return procesar_filas_hoja(response.json().get("rows", []), cols_esperadas)
+            data = response.json()
+            if data.get("status") == "success":
+                return procesar_filas_hoja(data.get("rows", []), cols_esperadas)
     except Exception:
         pass
     return pd.DataFrame(columns=cols_esperadas)
@@ -1403,14 +1405,19 @@ if modo_app == "Control Lanzaderas":
 
                 response = post_apps_script({"action": "update", "rows": nuevos_datos})
                 if response.status_code == 200:
-                    st.success(f"✅ ¡Guardado en Google Sheets para **{matricula.upper()}**!")
-                    st.session_state.modo_mat = "Seleccionar existente"
-                    st.session_state.modo_carr_lanz = "Seleccionar existente"
-                    st.session_state.reset_counter_lanz += 1
-                    st.session_state.df_registros = cargar_registros_lanzaderas(forzar_refresco=True)
-                    st.session_state.scroll_top = True
-                    st.session_state.guardando_registro = False
-                    st.rerun()
+                    data_r = response.json()
+                    if data_r.get("status") == "success":
+                        st.success(f"✅ ¡Guardado en Google Sheets para **{matricula.upper()}**!")
+                        st.session_state.modo_mat = "Seleccionar existente"
+                        st.session_state.modo_carr_lanz = "Seleccionar existente"
+                        st.session_state.reset_counter_lanz += 1
+                        st.session_state.df_registros = cargar_registros_lanzaderas(forzar_refresco=True)
+                        st.session_state.scroll_top = True
+                        st.session_state.guardando_registro = False
+                        st.rerun()
+                    else:
+                        st.session_state.guardando_registro = False
+                        st.error(f"❌ Error en Apps Script: {data_r.get('message', response.text)}")
                 else:
                     st.session_state.guardando_registro = False
                     st.error(f"❌ Error al conectar con Google Sheets: {response.text}")
@@ -1524,13 +1531,18 @@ elif modo_app == "Cargas de Cliente":
                 ]]
                 response = post_apps_script({"action": "update_cliente", "rows": fila_cliente})
                 if response.status_code == 200:
-                    st.success(f"✅ ¡Carga de cliente **{transporte.upper()}** guardada!")
-                    st.session_state.modo_carr_cli = "Seleccionar existente"
-                    st.session_state.reset_counter_cli += 1
-                    st.session_state.df_clientes = cargar_registros_clientes(forzar_refresco=True)
-                    st.session_state.scroll_top = True
-                    st.session_state.guardando_registro = False
-                    st.rerun()
+                    data_r = response.json()
+                    if data_r.get("status") == "success":
+                        st.success(f"✅ ¡Carga de cliente **{transporte.upper()}** guardada!")
+                        st.session_state.modo_carr_cli = "Seleccionar existente"
+                        st.session_state.reset_counter_cli += 1
+                        st.session_state.df_clientes = cargar_registros_clientes(forzar_refresco=True)
+                        st.session_state.scroll_top = True
+                        st.session_state.guardando_registro = False
+                        st.rerun()
+                    else:
+                        st.session_state.guardando_registro = False
+                        st.error(f"❌ Error en Apps Script: {data_r.get('message', response.text)}")
                 else:
                     st.session_state.guardando_registro = False
                     st.error(f"❌ Error al conectar con Google Sheets: {response.text}")
@@ -1633,13 +1645,18 @@ elif modo_app == "Producción":
 
                 response = post_apps_script({"action": "update_produccion", "rows": fila_produccion})
                 if response.status_code == 200:
-                    st.success("✅ ¡Registro de Producción guardado correctamente!")
-                    st.session_state.modo_carr_prod = "Seleccionar existente"
-                    st.session_state.reset_counter_prod += 1
-                    st.session_state.df_produccion = cargar_registros_produccion(forzar_refresco=True)
-                    st.session_state.scroll_top = True
-                    st.session_state.guardando_registro = False
-                    st.rerun()
+                    data_r = response.json()
+                    if data_r.get("status") == "success":
+                        st.success("✅ ¡Registro de Producción guardado correctamente!")
+                        st.session_state.modo_carr_prod = "Seleccionar existente"
+                        st.session_state.reset_counter_prod += 1
+                        st.session_state.df_produccion = cargar_registros_produccion(forzar_refresco=True)
+                        st.session_state.scroll_top = True
+                        st.session_state.guardando_registro = False
+                        st.rerun()
+                    else:
+                        st.session_state.guardando_registro = False
+                        st.error(f"❌ Error en Apps Script: {data_r.get('message', response.text)}")
                 else:
                     st.session_state.guardando_registro = False
                     st.error(f"❌ Error al conectar con Google Sheets: {response.text}")
@@ -1871,6 +1888,9 @@ elif modo_app == "Reubicaciones, Compactaciones y NCT's":
                         response_reub = post_apps_script({"action": "update_reub", "rows": filas_a_enviar})
                         if response_reub.status_code != 200:
                             raise RuntimeError(f"Error al conectar con Google Sheets: {response_reub.text}")
+                        res_reub_json = response_reub.json()
+                        if res_reub_json.get("status") != "success":
+                            raise RuntimeError(f"Error en Apps Script: {res_reub_json.get('message')}")
                         mensajes_ok.append("registro guardado correctamente en Google Sheets")
                         st.session_state.df_reub = cargar_registros_reub(forzar_refresco=True)
 
@@ -2078,12 +2098,17 @@ elif modo_app == "Preparación Cargas":
 
                     response = post_apps_script({"action": "update_prep_cargas", "rows": fila_prep})
                     if response.status_code == 200:
-                        st.success("✅ ¡Registro de Preparación de Cargas guardado correctamente!")
-                        st.session_state.reset_counter_prep += 1
-                        st.session_state.df_prep_cargas = cargar_registros_prep_cargas(forzar_refresco=True)
-                        st.session_state.scroll_top = True
-                        st.session_state.guardando_registro = False
-                        st.rerun()
+                        data_r = response.json()
+                        if data_r.get("status") == "success":
+                            st.success("✅ ¡Registro de Preparación de Cargas guardado correctamente!")
+                            st.session_state.reset_counter_prep += 1
+                            st.session_state.df_prep_cargas = cargar_registros_prep_cargas(forzar_refresco=True)
+                            st.session_state.scroll_top = True
+                            st.session_state.guardando_registro = False
+                            st.rerun()
+                        else:
+                            st.session_state.guardando_registro = False
+                            st.error(f"❌ Error en Apps Script: {data_r.get('message', response.text)}")
                     else:
                         st.session_state.guardando_registro = False
                         st.error(f"❌ Error al conectar con Google Sheets: {response.text}")
