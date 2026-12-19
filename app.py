@@ -1031,6 +1031,7 @@ def construir_cuerpo_correo_turno(fecha_obj, turno_sel, df_lanz, df_cli, df_prod
 
     personas_prep = []
     total_pallets_prep = 0.0
+    total_pallets_reenfardados = 0.0
     for row in filas_pr:
         personas_prep.extend(_separar_carretilleros(_obtener_valor_alias(row, ["Carre Cliente", "Carre Clientes", "Carretillero Cliente"], "")))
         personas_prep.extend(_separar_carretilleros(_obtener_valor_alias(row, ["Carre Mailing", "Carre Mail", "Carretillero Mailing"], "")))
@@ -1039,6 +1040,11 @@ def construir_cuerpo_correo_turno(fecha_obj, turno_sel, df_lanz, df_cli, df_prod
         val_col_f = _obtener_valor_por_letra(
             row, "F",
             ["Nº Pts Cliente", "Nº Pts Clientes", "N° Pts Cliente", "Nº Pallets Cliente", "Pallets Cliente"],
+            0
+        )
+        val_col_i = _obtener_valor_por_letra(
+            row, "I",
+            ["Pts Reenf/Reet", "Nº Pts Reenf/Reet", "Pallets Reenfardados", "Reenfardados"],
             0
         )
         val_col_j = _obtener_valor_por_letra(
@@ -1053,6 +1059,7 @@ def construir_cuerpo_correo_turno(fecha_obj, turno_sel, df_lanz, df_cli, df_prod
         )
 
         total_pallets_prep += _a_numero(val_col_f)
+        total_pallets_reenfardados += _a_numero(val_col_i)
         total_pallets_prep += _a_numero(val_col_j)
         total_pallets_prep += _a_numero(val_col_m)
 
@@ -1085,6 +1092,7 @@ def construir_cuerpo_correo_turno(fecha_obj, turno_sel, df_lanz, df_cli, df_prod
         f"Nº NCT's: {txt_ncts}",
         f"Nº Personas Preparación de Pedido: {_formatear_personas(personas_prep)}",
         f"Nº Pallets: {_a_entero_o_float_texto(total_pallets_prep)}",
+        f"Nº Pallets reenfardados: {_a_entero_o_float_texto(total_pallets_reenfardados)}",
         f"Nº Personas en turno: {_formatear_personas(todas_personas_turno)}",
     ]
     cuerpo_datos = "\n\n".join(datos_resumen)
@@ -2218,9 +2226,20 @@ elif modo_app == "Enviar correo":
     with col_ec2:
         turno_correo = st.selectbox("Turno", TURNOS_LISTA, index=idx_turno_defecto, key="turno_resumen_correo")
 
+    destinatarios_defecto = list(dict.fromkeys([
+        "tpinilla@persan.es",
+        "famodeo@persan.es",
+        "amorales@persan.es",
+        "cmoreno@persan.es",
+        "jretamero@persan.es",
+        "carlos.alias@azentis.es",
+        "carlos.diaz@azentis.es",
+        "mjose.cabeza@azentis.es",
+        "patrick.blondeau@azentis.es",
+    ]))
     destinatarios_input = st.text_input(
         "Destinatarios (separados por coma)",
-        value="tpinilla@persan.es, famodeo@persan.es, amorales@persan.es, cmoreno@persan.es, jretamero@persan.es",
+        value=", ".join(destinatarios_defecto),
         key="destinatarios_resumen_correo"
     )
 
